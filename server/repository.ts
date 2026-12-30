@@ -1,5 +1,21 @@
+import crypto from 'node:crypto';
 import { db } from './db';
-import type { GalleryAlbum, PersonSummary, PhotoItem, SortMode } from '../src/types';
+import type {
+  AlbumComment,
+  AlbumReactions,
+  DiscoverPayload,
+  ExplorePhotoItem,
+  FollowUpdateItem,
+  GalleryAlbum,
+  PersonSummary,
+  PhotoItem,
+  ReactionKey,
+  SortMode,
+  UpcomingDrop,
+} from '../src/types';
+
+const PUBLISHED_FILTER = "(a.scheduled_at IS NULL OR a.scheduled_at <= datetime('now'))";
+const VALID_REACTIONS: ReactionKey[] = ['amazing', 'creative', 'quality', 'loved'];
 
 interface AlbumRow {
   id: string;
@@ -146,7 +162,7 @@ export interface ListAlbumsParams {
 }
 
 export function listAlbums(params: ListAlbumsParams = {}): GalleryAlbum[] {
-  const where: string[] = [];
+  const where: string[] = [PUBLISHED_FILTER];
   const bindings: (string | number)[] = [];
 
   if (params.category) {
@@ -800,4 +816,427 @@ export function getAdminOverview() {
     topAlbums,
     recentAuditLogs,
   };
+}
+
+// ===== Retention, Discovery & Engagement =====
+
+let lastAnalyticsPruneDay = '';
+
+export function recordAnalyticsEvent(
+  eventType: string,
+  albumId?: string | null,
+  query = ''
+): void {
+  const safeType = ['pageview', 'album_view', 'album_like', 'reaction', 'search', 'explore_feed'].includes(
+    eventType
+  )
+    ? eventType
+    : 'pageview';
+  const day = new Date().toISOString().slice(0, 10);
+  try {
+    db.prepare(
+      `INSERT INTO analytics_events (event_type, album_id, query, day)
+       VALUES (?, ?, ?, ?)`
+    ).run(safeType, albumId || null, query.slice(0, 120), day);
+
+    if (lastAnalyticsPruneDay !== day) {
+      lastAnalyticsPruneDay = day;
+      const cutoff = new Date(Date.now() - 90 * 24 * 3600_000).toISOString().slice(0, 10);
+      db.prepare('DELETE FROM analytics_events WHERE day < ?').run(cutoff);
+    }
+  } catch {
+    // never fail caller on analytics write error
+  }
+}
+
+export function getDiscoverPayload(): DiscoverPayload {
+  const todayKey = new Date().toISOString().slice(0, 10);
+
+  // 1. Album of the Day (deterministic daily SHA-256 rotation at midnight)
+  const countRow = db
+    .prepare(`SELECT COUNT(*) as c FROM albums a WHERE ${PUBLISHED_FILTER}`)
+    .get() as unknown as { c: number };
+
+  let albumOfTheDay: GalleryAlbum | null = null;
+  if (countRow.c > 0) {
+    const hash = crypto.createHash('sha256').update(`marid-daily-${todayKey}`).digest();
+    const dailyIndex = hash.readUInt32BE(0) % countRow.c;
+    const dailyRow = db
+      .prepare(
+        `SELECT a.* FROM albums a
+         WHERE ${PUBLISHED_FILTER}
+         ORDER BY a.created_at ASC, a.id ASC
+         LIMIT 1 OFFSET ?`
+      )
+      .get(dailyIndex) as unknown as AlbumRow | undefined;
+    if (dailyRow) {
+      albumOfTheDay = hydrateAlbums([dailyRow])[0] ?? null;
+    }
+  }
+
+  // 2. Trending This Week (7-day analytics_events blended with likes & views)
+  const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 3600_000).toISOString().slice(0, 10);
+  const trendingRows = db
+    .prepare(
+      `SELECT a.*, COALESCE(ev.recent_hits, 0) as recent_hits
+       FROM albums a
+       LEFT JOIN (
+         SELECT album_id, COUNT(*) as recent_hits
+         FROM analytics_events
+         WHERE album_id IS NOT NULL AND day >= ?
+         GROUP BY album_id
+       ) ev ON ev.album_id = a.id
+       WHERE ${PUBLISHED_FILTER}
+       ORDER BY (COALESCE(ev.recent_hits, 0) * 10 + a.likes * 4 + a.views) DESC, a.created_at DESC
+       LIMIT 8`
+    )
+    .all(sevenDaysAgo) as unknown as AlbumRow[];
+
+  // 3. Recently Added
+  const recentRows = db
+    .prepare(
+      `SELECT a.* FROM albums a
+       WHERE ${PUBLISHED_FILTER}
+       ORDER BY a.published_at DESC, a.created_at DESC
+       LIMIT 8`
+    )
+    .all() as unknown as AlbumRow[];
+
+  // 4. Big Collections (most photos)
+  const bigRows = db
+    .prepare(
+      `SELECT a.*, (SELECT COUNT(*) FROM photos p WHERE p.album_id = a.id) as photo_cnt
+       FROM albums a
+       WHERE ${PUBLISHED_FILTER}
+       ORDER BY photo_cnt DESC, a.views DESC
+       LIMIT 8`
+    )
+    .all() as unknown as AlbumRow[];
+
+  // 5. Upcoming Scheduled Drops (future scheduled_at)
+  const upcomingRows = db
+    .prepare(
+      `SELECT a.* FROM albums a
+       WHERE a.scheduled_at IS NOT NULL AND a.scheduled_at > datetime('now')
+       ORDER BY a.scheduled_at ASC
+       LIMIT 4`
+    )
+    .all() as unknown as (AlbumRow & { scheduled_at: string })[];
+
+  const hydratedUpcoming = hydrateAlbums(upcomingRows);
+  const upcomingDrops: UpcomingDrop[] = upcomingRows.map((row, idx) => ({
+    id: row.id,
+    slug: row.slug,
+    title: row.title,
+    category: row.category,
+    people: hydratedUpcoming[idx]?.people ?? [],
+    scheduledAt: row.scheduled_at,
+    coverImage: row.cover_image,
+  }));
+
+  // 6. Popular People
+  const popularPeople = listPeople()
+    .filter((p) => p.albumCount > 0)
+    .slice(0, 8);
+
+  return {
+    day: todayKey,
+    albumOfTheDay,
+    trending: hydrateAlbums(trendingRows),
+    recentlyAdded: hydrateAlbums(recentRows),
+    bigCollections: hydrateAlbums(bigRows),
+    upcomingDrops,
+    popularPeople,
+  };
+}
+
+export function getPersonalizedRecommendations(input: {
+  seedAlbumIds: string[];
+  excludeIds: string[];
+  people: string[];
+  limit?: number;
+}): { items: GalleryAlbum[]; reasonAlbumTitle: string | null } {
+  const seedIds = input.seedAlbumIds.filter(Boolean).slice(0, 20);
+  const excludeIds = Array.from(new Set([...seedIds, ...input.excludeIds.filter(Boolean)])).slice(
+    0,
+    80
+  );
+  const peopleNames = input.people.map((p) => p.trim()).filter(Boolean).slice(0, 15);
+  const limit = Math.min(12, Math.max(1, Number(input.limit) || 8));
+
+  if (seedIds.length === 0 && peopleNames.length === 0) {
+    return { items: [], reasonAlbumTitle: null };
+  }
+
+  let reasonAlbumTitle: string | null = null;
+  if (seedIds.length > 0) {
+    const firstSeed = db
+      .prepare('SELECT title FROM albums WHERE id = ? LIMIT 1')
+      .get(seedIds[0]) as unknown as { title: string } | undefined;
+    reasonAlbumTitle = firstSeed?.title ?? null;
+  }
+
+  const scoreParts: string[] = [];
+  const scoreParams: (string | number)[] = [];
+
+  if (seedIds.length > 0) {
+    const seedPh = seedIds.map(() => '?').join(',');
+    scoreParts.push(
+      `(SELECT COUNT(*) FROM album_people ap1
+        INNER JOIN album_people ap2 ON ap1.person_id = ap2.person_id
+        WHERE ap1.album_id = a.id AND ap2.album_id IN (${seedPh})) * 6`
+    );
+    scoreParams.push(...seedIds);
+
+    scoreParts.push(
+      `(SELECT COUNT(*) FROM album_tags t1
+        INNER JOIN album_tags t2 ON t1.tag = t2.tag
+        WHERE t1.album_id = a.id AND t2.album_id IN (${seedPh})) * 4`
+    );
+    scoreParams.push(...seedIds);
+
+    scoreParts.push(
+      `(CASE WHEN a.category IN (SELECT DISTINCT category FROM albums WHERE id IN (${seedPh})) THEN 2 ELSE 0 END)`
+    );
+    scoreParams.push(...seedIds);
+  }
+
+  if (peopleNames.length > 0) {
+    const peoplePh = peopleNames.map(() => '?').join(',');
+    scoreParts.push(
+      `(SELECT COUNT(*) FROM album_people ap
+        INNER JOIN people p ON p.id = ap.person_id
+        WHERE ap.album_id = a.id AND p.name IN (${peoplePh})) * 6`
+    );
+    scoreParams.push(...peopleNames);
+  }
+
+  const whereParts: string[] = [PUBLISHED_FILTER];
+  const whereParams: (string | number)[] = [];
+  if (excludeIds.length > 0) {
+    whereParts.push(`a.id NOT IN (${excludeIds.map(() => '?').join(',')})`);
+    whereParams.push(...excludeIds);
+  }
+
+  const scoreExpr = scoreParts.join(' + ');
+  const rows = db
+    .prepare(
+      `SELECT a.*, (${scoreExpr}) as match_score
+       FROM albums a
+       WHERE ${whereParts.join(' AND ')}
+       ORDER BY match_score DESC, a.likes DESC, a.views DESC
+       LIMIT ?`
+    )
+    .all(...scoreParams, ...whereParams, limit) as unknown as (AlbumRow & {
+    match_score: number;
+  })[];
+
+  const hasMatch = rows.some((r) => r.match_score > 0);
+  return {
+    items: hydrateAlbums(rows),
+    reasonAlbumTitle: hasMatch ? reasonAlbumTitle : null,
+  };
+}
+
+export function getRandomAlbum(excludeId?: string): GalleryAlbum | null {
+  const where = excludeId ? `${PUBLISHED_FILTER} AND a.id != ?` : PUBLISHED_FILTER;
+  const params = excludeId ? [excludeId] : [];
+
+  const countRow = db
+    .prepare(`SELECT COUNT(*) as c FROM albums a WHERE ${where}`)
+    .get(...params) as unknown as { c: number };
+
+  if (countRow.c === 0) {
+    if (excludeId) return getRandomAlbum(undefined);
+    return null;
+  }
+
+  const offset = Math.floor(Math.random() * countRow.c);
+  const row = db
+    .prepare(`SELECT a.* FROM albums a WHERE ${where} LIMIT 1 OFFSET ?`)
+    .get(...params, offset) as unknown as AlbumRow | undefined;
+
+  return row ? hydrateAlbums([row])[0] ?? null : null;
+}
+
+export function getFollowedUpdates(input: {
+  people: string[];
+  categories: string[];
+}): FollowUpdateItem[] {
+  const items: FollowUpdateItem[] = [];
+  const people = Array.from(new Set(input.people.map((x) => x.trim()).filter(Boolean))).slice(0, 40);
+  const categories = Array.from(
+    new Set(input.categories.map((x) => x.trim()).filter(Boolean))
+  ).slice(0, 30);
+
+  const personCountStmt = db.prepare(
+    `SELECT COUNT(DISTINCT a.id) as c
+     FROM albums a
+     INNER JOIN album_people ap ON ap.album_id = a.id
+     INNER JOIN people p ON p.id = ap.person_id
+     WHERE p.name = ? AND ${PUBLISHED_FILTER}`
+  );
+  const personLatestStmt = db.prepare(
+    `SELECT a.id, a.slug, a.title, a.cover_image as coverImage, a.published_at as publishedAt
+     FROM albums a
+     INNER JOIN album_people ap ON ap.album_id = a.id
+     INNER JOIN people p ON p.id = ap.person_id
+     WHERE p.name = ? AND ${PUBLISHED_FILTER}
+     ORDER BY a.published_at DESC, a.created_at DESC
+     LIMIT 1`
+  );
+
+  for (const name of people) {
+    const cnt = (personCountStmt.get(name) as unknown as { c: number })?.c ?? 0;
+    const latest = personLatestStmt.get(name) as unknown as
+      | { id: string; slug: string; title: string; coverImage: string; publishedAt: string }
+      | undefined;
+    items.push({
+      kind: 'person',
+      name,
+      albumCount: cnt,
+      latestAlbum: latest,
+    });
+  }
+
+  const catCountStmt = db.prepare(
+    `SELECT COUNT(*) as c FROM albums a WHERE a.category = ? AND ${PUBLISHED_FILTER}`
+  );
+  const catLatestStmt = db.prepare(
+    `SELECT a.id, a.slug, a.title, a.cover_image as coverImage, a.published_at as publishedAt
+     FROM albums a
+     WHERE a.category = ? AND ${PUBLISHED_FILTER}
+     ORDER BY a.published_at DESC, a.created_at DESC
+     LIMIT 1`
+  );
+
+  for (const name of categories) {
+    const cnt = (catCountStmt.get(name) as unknown as { c: number })?.c ?? 0;
+    const latest = catLatestStmt.get(name) as unknown as
+      | { id: string; slug: string; title: string; coverImage: string; publishedAt: string }
+      | undefined;
+    items.push({
+      kind: 'category',
+      name,
+      albumCount: cnt,
+      latestAlbum: latest,
+    });
+  }
+
+  return items;
+}
+
+export function getExplorePhotos(limit = 40): ExplorePhotoItem[] {
+  const safeLimit = Math.min(80, Math.max(10, limit));
+  const albums = listAlbums({ sort: 'trending' });
+  if (albums.length === 0) return [];
+
+  // Interleave photos across albums so every swipe feels fresh and diverse
+  const result: ExplorePhotoItem[] = [];
+  const maxDepth = Math.max(...albums.map((a) => a.photos.length));
+
+  for (let depth = 0; depth < maxDepth && result.length < safeLimit; depth++) {
+    for (const album of albums) {
+      if (result.length >= safeLimit) break;
+      const photo = album.photos[depth];
+      if (!photo) continue;
+      result.push({
+        photo,
+        albumId: album.id,
+        albumSlug: album.slug,
+        albumTitle: album.title,
+        albumCategory: album.category,
+        albumPhotoCount: album.photos.length,
+        photoIndex: depth,
+        people: album.people,
+      });
+    }
+  }
+
+  return result;
+}
+
+export function getAlbumReactions(albumId: string): AlbumReactions {
+  const base: AlbumReactions = { amazing: 0, creative: 0, quality: 0, loved: 0 };
+  const rows = db
+    .prepare('SELECT reaction, count FROM album_reactions WHERE album_id = ?')
+    .all(albumId) as unknown as { reaction: string; count: number }[];
+  for (const r of rows) {
+    if ((VALID_REACTIONS as string[]).includes(r.reaction)) {
+      base[r.reaction as ReactionKey] = Math.max(0, Number(r.count) || 0);
+    }
+  }
+  return base;
+}
+
+export function toggleAlbumReaction(
+  albumId: string,
+  reaction: ReactionKey,
+  action: 'add' | 'remove'
+): AlbumReactions | null {
+  const exists = db.prepare('SELECT id FROM albums WHERE id = ?').get(albumId);
+  if (!exists) return null;
+
+  if (!(VALID_REACTIONS as string[]).includes(reaction)) {
+    return getAlbumReactions(albumId);
+  }
+
+  const delta = action === 'remove' ? -1 : 1;
+  db.prepare(
+    `INSERT INTO album_reactions (album_id, reaction, count)
+     VALUES (?, ?, ?)
+     ON CONFLICT(album_id, reaction)
+     DO UPDATE SET count = MAX(0, count + ?)`
+  ).run(albumId, reaction, Math.max(0, delta), delta);
+
+  if (action === 'add') {
+    recordAnalyticsEvent('reaction', albumId);
+  }
+
+  return getAlbumReactions(albumId);
+}
+
+export function getAlbumComments(albumId: string): AlbumComment[] {
+  return db
+    .prepare(
+      `SELECT id, album_id as albumId, author, content, created_at as createdAt
+       FROM album_comments
+       WHERE album_id = ?
+       ORDER BY id DESC
+       LIMIT 60`
+    )
+    .all(albumId) as unknown as AlbumComment[];
+}
+
+export function addAlbumComment(
+  albumId: string,
+  author: string,
+  content: string
+): AlbumComment | null {
+  const exists = db.prepare('SELECT id FROM albums WHERE id = ?').get(albumId);
+  if (!exists) return null;
+
+  const cleanAuthor = (author || '').trim().slice(0, 48) || 'زائر';
+  const cleanContent = content.trim().slice(0, 600);
+  if (cleanContent.length < 2) {
+    throw new Error('يرجى كتابة تعليق لا يقل عن حرفين.');
+  }
+
+  const info = db
+    .prepare('INSERT INTO album_comments (album_id, author, content) VALUES (?, ?, ?)')
+    .run(albumId, cleanAuthor, cleanContent);
+
+  const row = db
+    .prepare(
+      `SELECT id, album_id as albumId, author, content, created_at as createdAt
+       FROM album_comments WHERE id = ?`
+    )
+    .get(Number(info.lastInsertRowid)) as unknown as AlbumComment;
+
+  return row;
+}
+
+export function deleteAlbumComment(commentId: number): boolean {
+  const info = db.prepare('DELETE FROM album_comments WHERE id = ?').run(commentId);
+  return Number(info.changes || 0) > 0;
 }

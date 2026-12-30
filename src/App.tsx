@@ -1,22 +1,56 @@
-import React, { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Heart,
   Images,
   Sparkle,
   MagnifyingGlass,
   ArrowCounterClockwise,
   Plus,
 } from '@phosphor-icons/react';
-import { ActiveTab, GalleryAlbum, PersonSummary, SortMode, ViewMode } from './types';
+import type {
+  ActiveTab,
+  AlbumComment,
+  AlbumReactions,
+  DiscoverPayload,
+  ExplorePhotoItem,
+  ExplorerStats,
+  FollowUpdateItem,
+  FollowedEntityEntry,
+  GalleryAlbum,
+  PersonSummary,
+  ReactionKey,
+  SortMode,
+  ViewMode,
+  ViewingProgressMap,
+} from './types';
 import { CATEGORIES as DEFAULT_CATEGORIES, extractPopularTags } from './data/galleries';
 import {
   fetchAlbumBySlug,
   fetchAlbums,
+  fetchDiscover,
+  fetchExplorePhotos,
+  fetchFollowUpdates,
   fetchPeople,
   fetchPublicSettings,
+  fetchRandomAlbum,
+  fetchRecommendations,
   toggleAlbumLike,
+  trackAnalyticsEvent,
 } from './services/api';
 import { adminApi, getAdminToken, type SiteSettings } from './services/adminApi';
+import {
+  STORAGE_EXPLORER_STATS_KEY,
+  STORAGE_FOLLOWED_CATEGORIES_KEY,
+  STORAGE_FOLLOWED_PEOPLE_KEY,
+  STORAGE_PWA_DISMISSED_KEY,
+  STORAGE_REACTIONS_KEY,
+  STORAGE_VIEWING_PROGRESS_KEY,
+  loadExplorerStats,
+  loadFollowedEntities,
+  loadUserReactions,
+  loadViewingProgress,
+  recordAlbumCompleted,
+  recordAlbumVisit,
+} from './utils/engagement';
 import { stripBase, withBase } from './utils/paths';
 import { Navbar } from './components/Navbar';
 import { FilterBar } from './components/FilterBar';
@@ -26,6 +60,9 @@ import { Lightbox } from './components/Lightbox';
 import { CategoriesView } from './components/CategoriesView';
 import { PeopleView } from './components/PeopleView';
 import { UploadAlbumModal } from './components/UploadAlbumModal';
+import { DiscoveryRails, type FollowUpdateAlert } from './components/DiscoveryRails';
+import { ExploreFeedModal } from './components/ExploreFeedModal';
+import { MyCollectionView } from './components/MyCollectionView';
 import { Footer } from './components/Footer';
 
 const AdminPanel = lazy(() =>
@@ -99,9 +136,11 @@ export default function App() {
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
   const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>('popular');
+  const [bigOnlyFilter, setBigOnlyFilter] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('grid-dense');
   const [visibleLimit, setVisibleLimit] = useState(15);
 
+  // Persisted User Engagement & Collection State (zero-login)
   const [favoriteAlbumIds, setFavoriteAlbumIds] = useState<Set<string>>(() =>
     loadSet(STORAGE_FAV_ALBUMS_KEY)
   );
@@ -111,6 +150,48 @@ export default function App() {
   const [likedAlbumIds, setLikedAlbumIds] = useState<Set<string>>(() =>
     loadSet(STORAGE_LIKED_ALBUMS_KEY)
   );
+  const [explorerStats, setExplorerStats] = useState<ExplorerStats>(() => loadExplorerStats());
+  const [viewingProgress, setViewingProgress] = useState<ViewingProgressMap>(() =>
+    loadViewingProgress()
+  );
+  const [followedPeople, setFollowedPeople] = useState<Record<string, FollowedEntityEntry>>(() =>
+    loadFollowedEntities(STORAGE_FOLLOWED_PEOPLE_KEY)
+  );
+  const [followedCategories, setFollowedCategories] = useState<
+    Record<string, FollowedEntityEntry>
+  >(() => loadFollowedEntities(STORAGE_FOLLOWED_CATEGORIES_KEY));
+  const [userReactionsMap, setUserReactionsMap] = useState<Record<string, ReactionKey[]>>(() =>
+    loadUserReactions()
+  );
+
+  // Server Discovery, Recommendations, Reactions & Comments State
+  const [discoverData, setDiscoverData] = useState<DiscoverPayload | null>(null);
+  const [personalizedRecs, setPersonalizedRecs] = useState<{
+    items: GalleryAlbum[];
+    reasonAlbumTitle: string | null;
+  }>({ items: [], reasonAlbumTitle: null });
+  const [followUpdatesMap, setFollowUpdatesMap] = useState<Record<string, FollowUpdateItem>>({});
+  const [albumReactionsMap, setAlbumReactionsMap] = useState<Record<string, AlbumReactions>>({});
+  const [albumCommentsMap, setAlbumCommentsMap] = useState<Record<string, AlbumComment[]>>({});
+  const [pickingRandom, setPickingRandom] = useState(false);
+
+  // Full-Screen Explore Photo Feed Modal
+  const [exploreFeedOpen, setExploreFeedOpen] = useState(false);
+  const [exploreFeedItems, setExploreFeedItems] = useState<ExplorePhotoItem[]>([]);
+  const [loadingExploreFeed, setLoadingExploreFeed] = useState(false);
+
+  // PWA Install Prompt
+  const [pwaPromptEvent, setPwaPromptEvent] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
+  const [pwaDismissed, setPwaDismissed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(STORAGE_PWA_DISMISSED_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
 
   const [lightboxState, setLightboxState] = useState<{
     index: number;
@@ -120,7 +201,11 @@ export default function App() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
-  // Verify admin token on initial load so non-admins never see upload controls
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const catalogSectionRef = useRef<HTMLDivElement | null>(null);
+  const lastTrackedAlbumIdRef = useRef<string | null>(null);
+
+  // Verify admin token on initial load
   useEffect(() => {
     if (!getAdminToken()) return;
     adminApi
@@ -129,12 +214,28 @@ export default function App() {
       .catch(() => setIsAdminLoggedIn(false));
   }, []);
 
+  // Capture PWA beforeinstallprompt
+  useEffect(() => {
+    const onBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setPwaPromptEvent(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        }
+      );
+    };
+    window.addEventListener('beforeinstallprompt', onBeforeInstall);
+    return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
+  }, []);
+
   const refreshSiteData = useCallback(async () => {
     try {
-      const [albumsData, settingsData, peopleData] = await Promise.all([
+      const [albumsData, settingsData, peopleData, discoverRes] = await Promise.all([
         fetchAlbums(),
         fetchPublicSettings(),
         fetchPeople(),
+        fetchDiscover().catch(() => null),
       ]);
       if (Array.isArray(albumsData.albums)) {
         setAlbums(albumsData.albums);
@@ -149,6 +250,9 @@ export default function App() {
       }
       if (Array.isArray(peopleData.people)) {
         setPeople(peopleData.people);
+      }
+      if (discoverRes) {
+        setDiscoverData(discoverRes);
       }
     } catch {
       setApiConnected(false);
@@ -165,28 +269,12 @@ export default function App() {
     document.title =
       activeTab === 'admin'
         ? `لوحة الإدارة — ${siteSettings.siteName}`
-        : `${siteSettings.siteName} — ${siteSettings.siteTagline}`;
+        : activeTab === 'favorites'
+          ? `مجموعتي — ${siteSettings.siteName}`
+          : `${siteSettings.siteName} — ${siteSettings.siteTagline}`;
   }, [siteSettings, activeTab]);
 
-  // Increment view counter & refresh album details from backend when opening an album
-  useEffect(() => {
-    if (!selectedAlbumSlug || !apiConnected) return;
-    let cancelled = false;
-    (async () => {
-      try {
-        const { album } = await fetchAlbumBySlug(selectedAlbumSlug);
-        if (!cancelled && album) {
-          setAlbums((prev) => prev.map((a) => (a.id === album.id ? album : a)));
-        }
-      } catch {
-        // ignore transient view sync failure
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedAlbumSlug, apiConnected]);
-
+  // Persist localStorage states
   useEffect(() => {
     const root = document.documentElement;
     if (darkMode) root.classList.add('dark');
@@ -201,26 +289,173 @@ export default function App() {
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_FAV_ALBUMS_KEY, JSON.stringify([...favoriteAlbumIds]));
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, [favoriteAlbumIds]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_FAV_PHOTOS_KEY, JSON.stringify([...favoritePhotoIds]));
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, [favoritePhotoIds]);
 
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_LIKED_ALBUMS_KEY, JSON.stringify([...likedAlbumIds]));
-    } catch {
-      // ignore
-    }
+    } catch {}
   }, [likedAlbumIds]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_EXPLORER_STATS_KEY, JSON.stringify(explorerStats));
+    } catch {}
+  }, [explorerStats]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_VIEWING_PROGRESS_KEY, JSON.stringify(viewingProgress));
+    } catch {}
+  }, [viewingProgress]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_FOLLOWED_PEOPLE_KEY, JSON.stringify(followedPeople));
+    } catch {}
+  }, [followedPeople]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_FOLLOWED_CATEGORIES_KEY, JSON.stringify(followedCategories));
+    } catch {}
+  }, [followedCategories]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_REACTIONS_KEY, JSON.stringify(userReactionsMap));
+    } catch {}
+  }, [userReactionsMap]);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+  }, []);
+
+  useEffect(() => {
+    if (!toastMessage) return;
+    const t = window.setTimeout(() => setToastMessage(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [toastMessage]);
+
+  // Increment view counter & hydrate album reactions + comments when opening an album
+  useEffect(() => {
+    if (!selectedAlbumSlug || !apiConnected) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetchAlbumBySlug(selectedAlbumSlug);
+        if (!cancelled && res.album) {
+          setAlbums((prev) => prev.map((a) => (a.id === res.album.id ? res.album : a)));
+          if (res.reactions) {
+            setAlbumReactionsMap((prev) => ({ ...prev, [res.album.id]: res.reactions! }));
+          }
+          if (res.comments) {
+            setAlbumCommentsMap((prev) => ({ ...prev, [res.album.id]: res.comments! }));
+          }
+        }
+      } catch {
+        // ignore transient view sync failure
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAlbumSlug, apiConnected]);
+
+  // Fetch personalized "Because You Viewed…" recommendations
+  const seedKey = useMemo(() => {
+    const historySeeds = Object.values(viewingProgress)
+      .sort((a, b) => b.lastViewedAt.localeCompare(a.lastViewedAt))
+      .map((e) => e.albumId);
+    const seeds = Array.from(
+      new Set([...historySeeds, ...Array.from(favoriteAlbumIds), ...Array.from(likedAlbumIds)])
+    ).slice(0, 12);
+    const peopleSeeds = Object.keys(followedPeople).slice(0, 10);
+    return JSON.stringify({ seeds, peopleSeeds });
+  }, [viewingProgress, favoriteAlbumIds, likedAlbumIds, followedPeople]);
+
+  useEffect(() => {
+    if (!apiConnected) return;
+    const { seeds, peopleSeeds } = JSON.parse(seedKey) as {
+      seeds: string[];
+      peopleSeeds: string[];
+    };
+    if (seeds.length === 0 && peopleSeeds.length === 0) {
+      setPersonalizedRecs({ items: [], reasonAlbumTitle: null });
+      return;
+    }
+    let cancelled = false;
+    fetchRecommendations({
+      seedAlbumIds: seeds,
+      excludeIds: seeds.slice(0, 8),
+      people: peopleSeeds,
+      limit: 8,
+    })
+      .then((res) => {
+        if (!cancelled) setPersonalizedRecs(res);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [seedKey, apiConnected]);
+
+  // Check updates for followed people & categories
+  const followKeysStr = useMemo(
+    () =>
+      JSON.stringify({
+        people: Object.keys(followedPeople).sort(),
+        categories: Object.keys(followedCategories).sort(),
+      }),
+    [followedPeople, followedCategories]
+  );
+
+  useEffect(() => {
+    if (!apiConnected) return;
+    const parsed = JSON.parse(followKeysStr) as { people: string[]; categories: string[] };
+    if (parsed.people.length === 0 && parsed.categories.length === 0) {
+      setFollowUpdatesMap({});
+      return;
+    }
+    let cancelled = false;
+    fetchFollowUpdates(parsed)
+      .then((res) => {
+        if (cancelled) return;
+        const nextMap: Record<string, FollowUpdateItem> = {};
+        for (const item of res.items) {
+          nextMap[`${item.kind}:${item.name}`] = item;
+        }
+        setFollowUpdatesMap(nextMap);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [followKeysStr, apiConnected]);
+
+  const followUpdateAlerts = useMemo<FollowUpdateAlert[]>(() => {
+    const alerts: FollowUpdateAlert[] = [];
+    for (const entry of Object.values(followedPeople)) {
+      const upd = followUpdatesMap[`person:${entry.name}`];
+      if (upd && upd.albumCount > entry.lastSeenAlbumCount) {
+        alerts.push({ item: upd, newAlbumsCount: upd.albumCount - entry.lastSeenAlbumCount });
+      }
+    }
+    for (const entry of Object.values(followedCategories)) {
+      const upd = followUpdatesMap[`category:${entry.name}`];
+      if (upd && upd.albumCount > entry.lastSeenAlbumCount) {
+        alerts.push({ item: upd, newAlbumsCount: upd.albumCount - entry.lastSeenAlbumCount });
+      }
+    }
+    return alerts;
+  }, [followedPeople, followedCategories, followUpdatesMap]);
 
   useEffect(() => {
     const syncFromLocation = () => {
@@ -243,22 +478,86 @@ export default function App() {
     };
   }, []);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMessage(msg);
-  }, []);
-
-  useEffect(() => {
-    if (!toastMessage) return;
-    const t = window.setTimeout(() => setToastMessage(null), 2800);
-    return () => window.clearTimeout(t);
-  }, [toastMessage]);
-
   const popularTags = useMemo(() => extractPopularTags(albums), [albums]);
 
   const selectedAlbum = useMemo(
     () => (selectedAlbumSlug ? albums.find((a) => a.slug === selectedAlbumSlug) ?? null : null),
     [albums, selectedAlbumSlug]
   );
+
+  // Record streak & viewing history whenever an album is opened
+  const recordViewingAlbum = useCallback(
+    (album: GalleryAlbum, photoIndex = 0) => {
+      const total = Math.max(1, album.photos.length);
+      const clampedIdx = Math.min(Math.max(0, photoIndex), total - 1);
+      const percent = Math.min(100, Math.round(((clampedIdx + 1) / total) * 100));
+
+      setViewingProgress((prev) => {
+        const existing = prev[album.id];
+        const bestIdx = Math.max(existing?.lastPhotoIndex ?? 0, clampedIdx);
+        const nextPct = Math.min(100, Math.round(((bestIdx + 1) / total) * 100));
+        return {
+          ...prev,
+          [album.id]: {
+            albumId: album.id,
+            slug: album.slug,
+            title: album.title,
+            coverImage: album.coverImage,
+            lastPhotoIndex: clampedIdx,
+            totalPhotos: total,
+            percent: Math.max(percent, nextPct),
+            lastViewedAt: new Date().toISOString(),
+          },
+        };
+      });
+
+      if (lastTrackedAlbumIdRef.current !== album.id) {
+        lastTrackedAlbumIdRef.current = album.id;
+        setExplorerStats((prev) => {
+          const { nextStats, streakIncremented, goalJustReached } = recordAlbumVisit(
+            prev,
+            album.id
+          );
+          if (goalJustReached) {
+            showToast(`أحسنت! أنجزت هدفك اليومي (${nextStats.dailyGoal} ألبومات) 🔥`);
+          } else if (streakIncremented && nextStats.streakDays >= 2) {
+            showToast(`سلسلة رائعة! ${nextStats.streakDays} أيام متتالية في ${siteSettings.siteName} 🔥`);
+          }
+          return nextStats;
+        });
+      }
+
+      if (clampedIdx >= total - 1) {
+        setExplorerStats((prev) => recordAlbumCompleted(prev, album.id));
+      }
+    },
+    [showToast, siteSettings.siteName]
+  );
+
+  const handleLightboxPhotoChange = useCallback((album: GalleryAlbum, photoIndex: number) => {
+    const total = Math.max(1, album.photos.length);
+    const percent = Math.min(100, Math.round(((photoIndex + 1) / total) * 100));
+    setViewingProgress((prev) => ({
+      ...prev,
+      [album.id]: {
+        albumId: album.id,
+        slug: album.slug,
+        title: album.title,
+        coverImage: album.coverImage,
+        lastPhotoIndex: photoIndex,
+        totalPhotos: total,
+        percent: Math.max(prev[album.id]?.percent ?? 0, percent),
+        lastViewedAt: new Date().toISOString(),
+      },
+    }));
+    setExplorerStats((prev) => {
+      let next = { ...prev, totalPhotosViewed: prev.totalPhotosViewed + 1 };
+      if (photoIndex >= total - 1) {
+        next = recordAlbumCompleted(next, album.id);
+      }
+      return next;
+    });
+  }, []);
 
   const openAdmin = () => {
     setSelectedAlbumSlug(null);
@@ -280,17 +579,44 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const openAlbum = (album: GalleryAlbum) => {
-    setActiveTab('discover');
-    setSelectedAlbumSlug(album.slug);
-    setLightboxState(null);
-    window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(album.slug)}`);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+  const openAlbum = useCallback(
+    (album: GalleryAlbum, startPhotoIndex?: number) => {
+      setActiveTab('discover');
+      setSelectedAlbumSlug(album.slug);
+      recordViewingAlbum(album, startPhotoIndex ?? 0);
+      if (typeof startPhotoIndex === 'number' && startPhotoIndex >= 0) {
+        setLightboxState({ index: startPhotoIndex, autoplay: false });
+      } else {
+        setLightboxState(null);
+      }
+      window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(album.slug)}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [recordViewingAlbum]
+  );
+
+  const openAlbumBySlug = useCallback(
+    (slug: string, startPhotoIndex?: number) => {
+      const found = albums.find((a) => a.slug === slug);
+      if (found) {
+        openAlbum(found, startPhotoIndex);
+        return;
+      }
+      setActiveTab('discover');
+      setSelectedAlbumSlug(slug);
+      if (typeof startPhotoIndex === 'number') {
+        setLightboxState({ index: startPhotoIndex, autoplay: false });
+      }
+      window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(slug)}`);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    },
+    [albums, openAlbum]
+  );
 
   const closeAlbum = () => {
     setSelectedAlbumSlug(null);
     setLightboxState(null);
+    lastTrackedAlbumIdRef.current = null;
     const homePath = withBase('/');
     if (window.location.pathname !== homePath || window.location.hash) {
       window.history.pushState(null, '', homePath);
@@ -304,6 +630,7 @@ export default function App() {
     setSelectedCategory(null);
     setSelectedTag(null);
     setSelectedPerson(null);
+    setBigOnlyFilter(false);
     setSortMode('popular');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -313,10 +640,10 @@ export default function App() {
       const next = new Set(prev);
       if (next.has(albumId)) {
         next.delete(albumId);
-        showToast('تمت الإزالة من المفضلة');
+        showToast('تمت الإزالة من مجموعتك');
       } else {
         next.add(albumId);
-        showToast('تم حفظ الألبوم في المفضلة');
+        showToast('تم حفظ الألبوم في مجموعتك ❤️');
       }
       return next;
     });
@@ -358,6 +685,84 @@ export default function App() {
     }
   };
 
+  const toggleUserReaction = (albumId: string, key: ReactionKey) => {
+    setUserReactionsMap((prev) => {
+      const curr = prev[albumId] || [];
+      const next = curr.includes(key) ? curr.filter((k) => k !== key) : [...curr, key];
+      return { ...prev, [albumId]: next };
+    });
+  };
+
+  const toggleFollowPerson = (personName: string) => {
+    setFollowedPeople((prev) => {
+      const next = { ...prev };
+      if (next[personName]) {
+        delete next[personName];
+        showToast(`تم إلغاء متابعة ${personName}`);
+      } else {
+        const count =
+          people.find((p) => p.name === personName)?.albumCount ??
+          albums.filter((a) => a.people.includes(personName)).length;
+        next[personName] = {
+          name: personName,
+          lastSeenAlbumCount: count,
+          followedAt: new Date().toISOString(),
+        };
+        showToast(`تتابع الآن «${personName}» — سيصلك تنبيه بكل ألبوم جديد 🔔`);
+      }
+      return next;
+    });
+  };
+
+  const toggleFollowCategory = (catName: string) => {
+    setFollowedCategories((prev) => {
+      const next = { ...prev };
+      if (next[catName]) {
+        delete next[catName];
+        showToast(`تم إلغاء متابعة تصنيف ${catName}`);
+      } else {
+        const count = albums.filter((a) => a.category === catName).length;
+        next[catName] = {
+          name: catName,
+          lastSeenAlbumCount: count,
+          followedAt: new Date().toISOString(),
+        };
+        showToast(`تتابع الآن تصنيف «${catName}» 🔔`);
+      }
+      return next;
+    });
+  };
+
+  const markPersonSeen = (personName: string) => {
+    setFollowedPeople((prev) => {
+      const entry = prev[personName];
+      if (!entry) return prev;
+      const latestCount =
+        followUpdatesMap[`person:${personName}`]?.albumCount ??
+        albums.filter((a) => a.people.includes(personName)).length;
+      if (latestCount <= entry.lastSeenAlbumCount) return prev;
+      return {
+        ...prev,
+        [personName]: { ...entry, lastSeenAlbumCount: latestCount },
+      };
+    });
+  };
+
+  const markCategorySeen = (catName: string) => {
+    setFollowedCategories((prev) => {
+      const entry = prev[catName];
+      if (!entry) return prev;
+      const latestCount =
+        followUpdatesMap[`category:${catName}`]?.albumCount ??
+        albums.filter((a) => a.category === catName).length;
+      if (latestCount <= entry.lastSeenAlbumCount) return prev;
+      return {
+        ...prev,
+        [catName]: { ...entry, lastSeenAlbumCount: latestCount },
+      };
+    });
+  };
+
   const handleDeleteAlbum = async (albumId: string) => {
     try {
       await adminApi.deleteAlbum(albumId);
@@ -383,7 +788,7 @@ export default function App() {
         showToast('أُزيلت الصورة من الصور المحفوظة');
       } else {
         next.add(photoId);
-        showToast('تم حفظ الصورة في مفضلتك');
+        showToast('تم حفظ الصورة في مجموعتك ❤️');
       }
       return next;
     });
@@ -392,13 +797,16 @@ export default function App() {
   const handleSelectCategory = (cat: string | null) => {
     closeAlbum();
     setSelectedCategory(cat);
+    setBigOnlyFilter(false);
     setActiveTab('discover');
+    if (cat) markCategorySeen(cat);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectTag = (tag: string | null) => {
     closeAlbum();
     setSelectedTag(tag);
+    setBigOnlyFilter(false);
     setActiveTab('discover');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -406,7 +814,9 @@ export default function App() {
   const handleSelectPerson = (personName: string) => {
     closeAlbum();
     setSelectedPerson(personName);
+    setBigOnlyFilter(false);
     setActiveTab('discover');
+    markPersonSeen(personName);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -421,12 +831,111 @@ export default function App() {
     }
   };
 
+  const handleOpenExploreFeed = async () => {
+    setExploreFeedOpen(true);
+    setExplorerStats((prev) => ({
+      ...prev,
+      exploreFeedSessions: prev.exploreFeedSessions + 1,
+    }));
+    trackAnalyticsEvent({ eventType: 'explore_feed' });
+    if (exploreFeedItems.length > 0) return;
+    setLoadingExploreFeed(true);
+    try {
+      const res = await fetchExplorePhotos(48);
+      setExploreFeedItems(res.items);
+    } catch {
+      // Fallback to client-side albums
+      const fallback: ExplorePhotoItem[] = [];
+      for (const a of albums) {
+        a.photos.slice(0, 3).forEach((photo, idx) => {
+          fallback.push({
+            photo,
+            albumId: a.id,
+            albumSlug: a.slug,
+            albumTitle: a.title,
+            albumCategory: a.category,
+            albumPhotoCount: a.photos.length,
+            photoIndex: idx,
+            people: a.people,
+          });
+        });
+      }
+      setExploreFeedItems(fallback);
+    } finally {
+      setLoadingExploreFeed(false);
+    }
+  };
+
+  const handleQuickMood = async (mood: 'trending' | 'big' | 'newest' | 'random') => {
+    if (mood === 'random') {
+      setPickingRandom(true);
+      try {
+        const res = await fetchRandomAlbum(selectedAlbum?.id);
+        openAlbum(res.album);
+      } catch {
+        if (albums.length > 0) {
+          const randomIdx = Math.floor(Math.random() * albums.length);
+          openAlbum(albums[randomIdx]);
+        } else {
+          showToast('لا توجد ألبومات متاحة حالياً');
+        }
+      } finally {
+        setPickingRandom(false);
+      }
+      return;
+    }
+
+    if (mood === 'big') {
+      setBigOnlyFilter(true);
+      setSortMode('popular');
+    } else if (mood === 'trending') {
+      setBigOnlyFilter(false);
+      setSortMode('trending');
+    } else if (mood === 'newest') {
+      setBigOnlyFilter(false);
+      setSortMode('newest');
+    }
+    catalogSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const handleInstallPwa = async () => {
+    if (!pwaPromptEvent) return;
+    try {
+      await pwaPromptEvent.prompt();
+      const choice = await pwaPromptEvent.userChoice;
+      if (choice.outcome === 'accepted') {
+        showToast(`تم تثبيت ${siteSettings.siteName} على جهازك بنجاح!`);
+      }
+      setPwaPromptEvent(null);
+    } catch {
+      setPwaPromptEvent(null);
+    }
+  };
+
+  const handleDismissPwa = () => {
+    setPwaDismissed(true);
+    try {
+      localStorage.setItem(STORAGE_PWA_DISMISSED_KEY, 'true');
+    } catch {}
+  };
+
+  const continueViewingList = useMemo(() => {
+    const albumMap = new Map(albums.map((a) => [a.id, a]));
+    return Object.values(viewingProgress)
+      .filter((p) => p.percent > 0 && p.percent < 100)
+      .sort((a, b) => b.lastViewedAt.localeCompare(a.lastViewedAt))
+      .map((progress) => {
+        const album = albumMap.get(progress.albumId);
+        return album ? { album, progress } : null;
+      })
+      .filter(
+        (x): x is { album: GalleryAlbum; progress: ViewingProgressMap[string] } => x !== null
+      )
+      .slice(0, 3);
+  }, [albums, viewingProgress]);
+
   const filteredAlbums = useMemo(() => {
     let list = albums;
-
-    if (activeTab === 'favorites') {
-      list = list.filter((a) => favoriteAlbumIds.has(a.id));
-    }
 
     if (selectedCategory) {
       list = list.filter((a) => a.category === selectedCategory);
@@ -453,6 +962,11 @@ export default function App() {
     }
 
     const sorted = [...list];
+    if (bigOnlyFilter) {
+      sorted.sort((a, b) => b.photos.length - a.photos.length || b.views - a.views);
+      return sorted;
+    }
+
     switch (sortMode) {
       case 'popular':
         sorted.sort((a, b) => b.views - a.views);
@@ -469,16 +983,7 @@ export default function App() {
     }
 
     return sorted;
-  }, [
-    albums,
-    activeTab,
-    favoriteAlbumIds,
-    selectedCategory,
-    selectedTag,
-    selectedPerson,
-    searchQuery,
-    sortMode,
-  ]);
+  }, [albums, selectedCategory, selectedTag, selectedPerson, searchQuery, sortMode, bigOnlyFilter]);
 
   const relatedAlbums = useMemo(() => {
     if (!selectedAlbum) return [];
@@ -508,6 +1013,32 @@ export default function App() {
   const visibleAlbums = filteredAlbums.slice(0, visibleLimit);
   const hasMore = visibleLimit < filteredAlbums.length;
 
+  // Infinite scroll observer on the discovery grid
+  useEffect(() => {
+    if (!hasMore || activeTab !== 'discover' || selectedAlbum) return;
+    const node = loadMoreSentinelRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleLimit((n) => n + (siteSettings.albumsPerPage || 15));
+        }
+      },
+      { rootMargin: '280px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasMore, activeTab, selectedAlbum, siteSettings.albumsPerPage]);
+
+  const isCleanDiscoverHome =
+    activeTab === 'discover' &&
+    !searchQuery.trim() &&
+    !selectedCategory &&
+    !selectedTag &&
+    !selectedPerson;
+
+  const totalSavedCount = favoriteAlbumIds.size + favoritePhotoIds.size;
+
   return (
     <div className="flex min-h-dvh flex-col">
       <Navbar
@@ -524,7 +1055,10 @@ export default function App() {
         onSearchChange={setSearchQuery}
         darkMode={darkMode}
         onToggleDarkMode={() => setDarkMode((d) => !d)}
-        favoritesCount={favoriteAlbumIds.size}
+        favoritesCount={totalSavedCount}
+        streakDays={explorerStats.streakDays}
+        hasFollowAlerts={followUpdateAlerts.length > 0}
+        onOpenExploreFeed={handleOpenExploreFeed}
         onOpenUpload={() => setUploadOpen(true)}
         onOpenAdmin={openAdmin}
         onSelectAlbum={openAlbum}
@@ -560,6 +1094,12 @@ export default function App() {
           <AlbumDetailView
             album={selectedAlbum}
             relatedAlbums={relatedAlbums}
+            initialReactions={albumReactionsMap[selectedAlbum.id]}
+            initialComments={albumCommentsMap[selectedAlbum.id]}
+            userReactions={userReactionsMap[selectedAlbum.id] || []}
+            viewingProgress={viewingProgress[selectedAlbum.id]}
+            followedPeople={followedPeople}
+            followedCategories={followedCategories}
             isAdminLoggedIn={isAdminLoggedIn}
             isFavorite={favoriteAlbumIds.has(selectedAlbum.id)}
             isLiked={likedAlbumIds.has(selectedAlbum.id)}
@@ -567,6 +1107,9 @@ export default function App() {
             onBack={closeAlbum}
             onToggleFavoriteAlbum={toggleFavoriteAlbum}
             onToggleLikeAlbum={toggleLikeAlbum}
+            onToggleReaction={toggleUserReaction}
+            onToggleFollowPerson={toggleFollowPerson}
+            onToggleFollowCategory={toggleFollowCategory}
             onDeleteAlbum={handleDeleteAlbum}
             onToggleFavoritePhoto={toggleFavoritePhoto}
             onOpenLightbox={(index, autoplay = false) => setLightboxState({ index, autoplay })}
@@ -584,115 +1127,176 @@ export default function App() {
             onSelectCategory={(cat) => handleSelectCategory(cat)}
           />
         ) : activeTab === 'people' ? (
-          <PeopleView people={people} onSelectPerson={handleSelectPerson} />
+          <PeopleView
+            people={people}
+            followedPeople={followedPeople}
+            onSelectPerson={handleSelectPerson}
+            onToggleFollowPerson={toggleFollowPerson}
+          />
+        ) : activeTab === 'favorites' ? (
+          <MyCollectionView
+            siteName={siteSettings.siteName}
+            albums={albums}
+            favoriteAlbumIds={favoriteAlbumIds}
+            favoritePhotoIds={favoritePhotoIds}
+            viewingProgress={viewingProgress}
+            explorerStats={explorerStats}
+            followedPeople={followedPeople}
+            followedCategories={followedCategories}
+            followUpdatesMap={followUpdatesMap}
+            canInstallPwa={Boolean(pwaPromptEvent) && !pwaDismissed}
+            onInstallPwa={handleInstallPwa}
+            onUpdateDailyGoal={(goal) =>
+              setExplorerStats((prev) => ({ ...prev, dailyGoal: goal }))
+            }
+            onOpenAlbum={openAlbum}
+            onToggleFavoriteAlbum={toggleFavoriteAlbum}
+            onToggleFavoritePhoto={toggleFavoritePhoto}
+            onSelectPerson={handleSelectPerson}
+            onSelectCategory={(cat) => handleSelectCategory(cat)}
+            onUnfollowPerson={toggleFollowPerson}
+            onUnfollowCategory={toggleFollowCategory}
+            onSelectTag={(tag) => handleSelectTag(tag)}
+            onExploreGallery={resetHome}
+            onShowToast={showToast}
+          />
         ) : (
-          <div className="space-y-5 pb-16">
+          <div className="space-y-6 pb-16">
             {/* Compact Editorial Masthead */}
-            {activeTab === 'discover' &&
-              !searchQuery.trim() &&
-              !selectedCategory &&
-              !selectedTag &&
-              !selectedPerson && (
-                <section
-                  className="relative overflow-hidden rounded-3xl border px-5 py-6 sm:px-8 sm:py-7"
-                  style={{
-                    backgroundColor: 'var(--bg-surface)',
-                    borderColor: 'var(--border-subtle)',
-                    boxShadow: 'var(--shadow-card)',
-                  }}
-                >
-                  <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-                    <div className="max-w-2xl space-y-1.5">
-                      <div
-                        className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
-                        style={{
-                          backgroundColor: 'var(--accent-soft)',
-                          color: 'var(--accent-text)',
-                        }}
+            {isCleanDiscoverHome && (
+              <section
+                className="relative overflow-hidden rounded-3xl border px-5 py-6 sm:px-8 sm:py-7"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  boxShadow: 'var(--shadow-card)',
+                }}
+              >
+                <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
+                  <div className="max-w-2xl space-y-1.5">
+                    <div
+                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        color: 'var(--accent-text)',
+                      }}
+                    >
+                      <Sparkle size={14} weight="fill" aria-hidden="true" />
+                      <span>ألبومات مختارة بجودة فائقة</span>
+                    </div>
+                    <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
+                      {siteSettings.siteName} — {siteSettings.siteTagline}
+                    </h1>
+                    <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
+                      {siteSettings.siteDescription}
+                    </p>
+                  </div>
+
+                  {/* Quick Directory Stats */}
+                  <div className="flex shrink-0 items-center gap-3">
+                    <div
+                      className="rounded-2xl border px-4 py-3 text-center"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <p
+                        className="tabular-nums-ar font-display text-xl font-extrabold"
+                        style={{ color: 'var(--accent-text)' }}
                       >
-                        <Sparkle size={14} weight="fill" aria-hidden="true" />
-                        <span>ألبومات مختارة بجودة فائقة</span>
-                      </div>
-                      <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
-                        {siteSettings.siteName} — {siteSettings.siteTagline}
-                      </h1>
-                      <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
-                        {siteSettings.siteDescription}
+                        {albums.length}
+                      </p>
+                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        ألبوم مصور
                       </p>
                     </div>
-
-                    {/* Quick Directory Stats */}
-                    <div className="flex shrink-0 items-center gap-3">
-                      <div
-                        className="rounded-2xl border px-4 py-3 text-center"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <p
-                          className="tabular-nums-ar font-display text-xl font-extrabold"
-                          style={{ color: 'var(--accent-text)' }}
-                        >
-                          {albums.length}
-                        </p>
-                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          ألبوم مصور
-                        </p>
-                      </div>
-                      <div
-                        className="rounded-2xl border px-4 py-3 text-center"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                          {totalPhotosCount}
-                        </p>
-                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          صورة
-                        </p>
-                      </div>
-                      <div
-                        className="rounded-2xl border px-4 py-3 text-center"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                          {people.length}
-                        </p>
-                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          شخصية وموديل
-                        </p>
-                      </div>
+                    <div
+                      className="rounded-2xl border px-4 py-3 text-center"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <p className="tabular-nums-ar font-display text-xl font-extrabold">
+                        {totalPhotosCount}
+                      </p>
+                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        صورة
+                      </p>
+                    </div>
+                    <div
+                      className="rounded-2xl border px-4 py-3 text-center"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <p className="tabular-nums-ar font-display text-xl font-extrabold">
+                        {people.length}
+                      </p>
+                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        شخصية وموديل
+                      </p>
                     </div>
                   </div>
-                </section>
-              )}
-
-            {/* Favorites Header */}
-            {activeTab === 'favorites' && (
-              <div className="flex items-center justify-between">
-                <div className="space-y-1">
-                  <h1 className="flex items-center gap-2 font-display text-2xl font-extrabold sm:text-3xl">
-                    <Heart size={26} weight="fill" className="text-rose-500" />
-                    <span>مفضلتي المحفوظة</span>
-                  </h1>
-                  <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
-                    الألبومات التي قمت بحفظها للرجوع إليها في أي وقت.
-                  </p>
                 </div>
-              </div>
+              </section>
+            )}
+
+            {/* Retention & Discovery Rails (Daily Pick, Streak, Continue Viewing, Personalized, Trending, PWA) */}
+            {isCleanDiscoverHome && albums.length > 0 && (
+              <DiscoveryRails
+                siteName={siteSettings.siteName}
+                discover={discoverData}
+                explorerStats={explorerStats}
+                continueViewingList={continueViewingList}
+                personalized={personalizedRecs}
+                updateAlerts={followUpdateAlerts}
+                onOpenAlbum={openAlbum}
+                onOpenAlbumBySlug={(slug) => openAlbumBySlug(slug)}
+                onSelectPerson={handleSelectPerson}
+                onSelectCategory={(cat) => handleSelectCategory(cat)}
+                onOpenCollection={() => {
+                  setActiveTab('favorites');
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                onOpenExploreFeed={handleOpenExploreFeed}
+                onApplyQuickMood={handleQuickMood}
+                pickingRandom={pickingRandom}
+                canInstallPwa={Boolean(pwaPromptEvent) && !pwaDismissed}
+                onInstallPwa={handleInstallPwa}
+                onDismissPwa={handleDismissPwa}
+              />
             )}
 
             {/* Filter & Sort Controls */}
-            {activeTab === 'discover' && (
+            <div ref={catalogSectionRef} className="space-y-4">
+              {bigOnlyFilter && (
+                <div className="flex items-center justify-between rounded-2xl border px-4 py-2.5 text-xs font-bold"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  <span>عرض الألبومات مرتبة حسب أكبر عدد من الصور</span>
+                  <button
+                    type="button"
+                    onClick={() => setBigOnlyFilter(false)}
+                    className="cursor-pointer underline"
+                  >
+                    إلغاء
+                  </button>
+                </div>
+              )}
+
               <FilterBar
                 sortMode={sortMode}
-                onSortChange={setSortMode}
+                onSortChange={(m) => {
+                  setBigOnlyFilter(false);
+                  setSortMode(m);
+                }}
                 viewMode={viewMode}
                 onViewModeChange={setViewMode}
                 categories={categories}
@@ -707,7 +1311,7 @@ export default function App() {
                 onClearSearch={() => setSearchQuery('')}
                 totalCount={filteredAlbums.length}
               />
-            )}
+            </div>
 
             {/* Album Directory Grid */}
             {loadingAlbums ? (
@@ -736,6 +1340,7 @@ export default function App() {
                       album={album}
                       viewMode={viewMode}
                       isFavorite={favoriteAlbumIds.has(album.id)}
+                      progressPercent={viewingProgress[album.id]?.percent}
                       onToggleFavorite={toggleFavoriteAlbum}
                       onOpenAlbum={openAlbum}
                       onSelectTag={(tag) => setSelectedTag(tag)}
@@ -744,8 +1349,9 @@ export default function App() {
                   ))}
                 </section>
 
+                {/* Infinite Scroll Sentinel + Fallback Button */}
                 {hasMore && (
-                  <div className="flex justify-center pt-4">
+                  <div ref={loadMoreSentinelRef} className="flex justify-center pt-4">
                     <button
                       type="button"
                       onClick={() => setVisibleLimit((n) => n + siteSettings.albumsPerPage)}
@@ -776,27 +1382,21 @@ export default function App() {
                     color: 'var(--text-muted)',
                   }}
                 >
-                  {activeTab === 'favorites' ? (
-                    <Heart size={28} weight="duotone" />
-                  ) : albums.length === 0 ? (
+                  {albums.length === 0 ? (
                     <Images size={28} weight="duotone" />
                   ) : (
                     <MagnifyingGlass size={28} weight="duotone" />
                   )}
                 </div>
                 <h2 className="font-display text-lg font-extrabold">
-                  {activeTab === 'favorites'
-                    ? 'لم تقم بحفظ أي ألبومات بعد'
-                    : albums.length === 0
-                      ? 'المعرض جاهز لاستقبال أول ألبوم'
-                      : 'لم نجد ألبومات مطابقة لخيارات البحث'}
+                  {albums.length === 0
+                    ? 'المعرض جاهز لاستقبال أول ألبوم'
+                    : 'لم نجد ألبومات مطابقة لخيارات البحث'}
                 </h2>
                 <p className="mt-1.5 max-w-md text-sm" style={{ color: 'var(--text-secondary)' }}>
-                  {activeTab === 'favorites'
-                    ? 'اضغط على أيقونة القلب في أي ألبوم لحفظه والرجوع إليه بسهولة من هنا.'
-                    : albums.length === 0
-                      ? 'لم يتم نشر أي ألبومات بعد. يمكن للإدارة رفع وإضافة الألبومات من لوحة الإدارة.'
-                      : 'جرب إزالة أحد الوسوم أو تعديل كلمة البحث لاستعراض كافة الألبومات المتاحة.'}
+                  {albums.length === 0
+                    ? 'لم يتم نشر أي ألبومات بعد. يمكن للإدارة رفع وإضافة الألبومات من لوحة الإدارة.'
+                    : 'جرب إزالة أحد الوسوم أو تعديل كلمة البحث لاستعراض كافة الألبومات المتاحة.'}
                 </p>
                 {albums.length === 0 && isAdminLoggedIn ? (
                   <button
@@ -836,15 +1436,42 @@ export default function App() {
         />
       )}
 
-      {/* Fullscreen Lightbox */}
+      {/* Fullscreen Lightbox with Zero-Dead-End Up Next Album */}
       {selectedAlbum && lightboxState && (
         <Lightbox
           album={selectedAlbum}
+          nextAlbum={relatedAlbums[0] ?? null}
           initialIndex={lightboxState.index}
           initialAutoplay={lightboxState.autoplay}
           favoritePhotoIds={favoritePhotoIds}
           onToggleFavoritePhoto={toggleFavoritePhoto}
+          onPhotoChange={handleLightboxPhotoChange}
+          onOpenNextAlbum={(nextAlbum) => {
+            openAlbum(nextAlbum, 0);
+            showToast(`الانتقال إلى «${nextAlbum.title}»`);
+          }}
           onClose={() => setLightboxState(null)}
+          onShowToast={showToast}
+        />
+      )}
+
+      {/* Fullscreen Explore Photo Feed Modal */}
+      {exploreFeedOpen && (
+        <ExploreFeedModal
+          items={exploreFeedItems}
+          loading={loadingExploreFeed}
+          favoritePhotoIds={favoritePhotoIds}
+          followedPeople={followedPeople}
+          onToggleFavoritePhoto={toggleFavoritePhoto}
+          onToggleFollowPerson={toggleFollowPerson}
+          onOpenAlbum={(slug, photoIdx) => openAlbumBySlug(slug, photoIdx)}
+          onPhotoViewed={() =>
+            setExplorerStats((prev) => ({
+              ...prev,
+              totalPhotosViewed: prev.totalPhotosViewed + 1,
+            }))
+          }
+          onClose={() => setExploreFeedOpen(false)}
           onShowToast={showToast}
         />
       )}

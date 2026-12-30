@@ -12,6 +12,8 @@ import {
   Users,
   Sparkle,
   ShieldCheck,
+  Flame,
+  Lightning,
 } from '@phosphor-icons/react';
 import { ActiveTab, GalleryAlbum } from '../types';
 import { resolveAssetUrl } from '../utils/paths';
@@ -27,6 +29,9 @@ interface NavbarProps {
   darkMode: boolean;
   onToggleDarkMode: () => void;
   favoritesCount: number;
+  streakDays?: number;
+  hasFollowAlerts?: boolean;
+  onOpenExploreFeed: () => void;
   onOpenUpload: () => void;
   onOpenAdmin: () => void;
   onSelectAlbum: (album: GalleryAlbum) => void;
@@ -47,6 +52,9 @@ export const Navbar: React.FC<NavbarProps> = ({
   darkMode,
   onToggleDarkMode,
   favoritesCount,
+  streakDays = 0,
+  hasFollowAlerts = false,
+  onOpenExploreFeed,
   onOpenUpload,
   onOpenAdmin,
   onSelectAlbum,
@@ -98,15 +106,22 @@ export const Navbar: React.FC<NavbarProps> = ({
         .slice(0, 5)
     : [];
 
-  const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; badge?: number }[] = [
+  const navItems: {
+    id: ActiveTab;
+    label: string;
+    icon: React.ReactNode;
+    badge?: number;
+    alert?: boolean;
+  }[] = [
     { id: 'discover', label: 'استكشاف', icon: <Compass size={18} weight="duotone" /> },
     { id: 'categories', label: 'التصنيفات', icon: <SquaresFour size={18} weight="duotone" /> },
     { id: 'people', label: 'الشخصيات', icon: <Users size={18} weight="duotone" /> },
     {
       id: 'favorites',
-      label: 'المفضلة',
+      label: 'مجموعتي',
       icon: <Heart size={18} weight={activeTab === 'favorites' ? 'fill' : 'duotone'} />,
       badge: favoritesCount > 0 ? favoritesCount : undefined,
+      alert: hasFollowAlerts,
     },
   ];
 
@@ -171,6 +186,12 @@ export const Navbar: React.FC<NavbarProps> = ({
                     >
                       {item.badge}
                     </span>
+                  )}
+                  {item.alert && (
+                    <span
+                      className="h-2 w-2 rounded-full bg-rose-500"
+                      title="توجد ألبومات جديدة لمتابَعاتك"
+                    />
                   )}
                 </button>
               );
@@ -324,7 +345,39 @@ export const Navbar: React.FC<NavbarProps> = ({
           </div>
 
           {/* Right/End Utility Controls (Upload visible ONLY to logged-in Admin) */}
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={onOpenExploreFeed}
+              title="عرض سريع للصور (ملء الشاشة)"
+              aria-label="عرض سريع للصور"
+              className="flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-extrabold transition-colors hover:border-[var(--accent)] sm:px-3"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--accent-text)',
+              }}
+            >
+              <Lightning size={16} weight="fill" aria-hidden="true" />
+              <span className="hidden xl:inline">عرض سريع</span>
+            </button>
+
+            {streakDays > 0 && (
+              <button
+                type="button"
+                onClick={() => onTabChange('favorites')}
+                title={`سلسلة زياراتك: ${streakDays} أيام`}
+                className="hidden h-10 cursor-pointer items-center gap-1 rounded-xl border px-2.5 text-xs font-extrabold sm:inline-flex"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <Flame size={15} weight="fill" className="text-orange-500" aria-hidden="true" />
+                <span className="tabular-nums-ar">{streakDays}</span>
+              </button>
+            )}
+
             {isAdminLoggedIn && (
               <button
                 type="button"

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
+  ArrowLeft,
   Heart,
   ThumbsUp,
   Eye,
@@ -15,8 +16,28 @@ import {
   MapPin,
   Trash,
   Users,
+  Bell,
+  BellRinging,
+  Sparkle,
+  ChatCircleText,
+  PaperPlaneTilt,
+  Clock,
 } from '@phosphor-icons/react';
-import { GalleryAlbum, PhotoItem } from '../types';
+import type {
+  AlbumComment,
+  AlbumReactions,
+  FollowedEntityEntry,
+  GalleryAlbum,
+  PhotoItem,
+  ReactionKey,
+  ViewingProgressEntry,
+} from '../types';
+import {
+  addAlbumCommentApi,
+  deleteAlbumCommentApi,
+  toggleAlbumReactionApi,
+} from '../services/api';
+import { REACTION_META } from '../utils/engagement';
 import { formatArabicDate, formatCompactNumber } from '../utils/format';
 import { resolveAssetUrl } from '../utils/paths';
 import { AlbumCard } from './AlbumCard';
@@ -25,6 +46,12 @@ import { NativeBannerAd } from './NativeBannerAd';
 interface AlbumDetailViewProps {
   album: GalleryAlbum;
   relatedAlbums: GalleryAlbum[];
+  initialReactions?: AlbumReactions;
+  initialComments?: AlbumComment[];
+  userReactions: ReactionKey[];
+  viewingProgress?: ViewingProgressEntry;
+  followedPeople: Record<string, FollowedEntityEntry>;
+  followedCategories: Record<string, FollowedEntityEntry>;
   isAdminLoggedIn: boolean;
   isFavorite: boolean;
   isLiked: boolean;
@@ -32,6 +59,9 @@ interface AlbumDetailViewProps {
   onBack: () => void;
   onToggleFavoriteAlbum: (albumId: string) => void;
   onToggleLikeAlbum: (albumId: string) => void;
+  onToggleReaction: (albumId: string, key: ReactionKey) => void;
+  onToggleFollowPerson: (personName: string) => void;
+  onToggleFollowCategory: (catName: string) => void;
   onDeleteAlbum?: (albumId: string) => void;
   onToggleFavoritePhoto: (photoId: string) => void;
   onOpenLightbox: (index: number, autoplay?: boolean) => void;
@@ -43,9 +73,17 @@ interface AlbumDetailViewProps {
   onShowToast: (msg: string) => void;
 }
 
+const DEFAULT_REACTIONS: AlbumReactions = { amazing: 0, creative: 0, quality: 0, loved: 0 };
+
 export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   album,
   relatedAlbums,
+  initialReactions,
+  initialComments,
+  userReactions,
+  viewingProgress,
+  followedPeople,
+  followedCategories,
   isAdminLoggedIn,
   isFavorite,
   isLiked,
@@ -53,6 +91,9 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   onBack,
   onToggleFavoriteAlbum,
   onToggleLikeAlbum,
+  onToggleReaction,
+  onToggleFollowPerson,
+  onToggleFollowCategory,
   onDeleteAlbum,
   onToggleFavoritePhoto,
   onOpenLightbox,
@@ -64,10 +105,41 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   onShowToast,
 }) => {
   const [copied, setCopied] = useState(false);
+  const [reactions, setReactions] = useState<AlbumReactions>(
+    initialReactions ?? DEFAULT_REACTIONS
+  );
+  const [comments, setComments] = useState<AlbumComment[]>(initialComments ?? []);
+  const [commentAuthor, setCommentAuthor] = useState('');
+  const [commentText, setCommentText] = useState('');
+  const [postingComment, setPostingComment] = useState(false);
+
+  useEffect(() => {
+    setReactions(initialReactions ?? DEFAULT_REACTIONS);
+  }, [album.id, initialReactions]);
+
+  useEffect(() => {
+    setComments(initialComments ?? []);
+  }, [album.id, initialComments]);
+
+  const isCategoryFollowed = Boolean(followedCategories[album.category]);
+  const upNextAlbum = relatedAlbums[0] ?? null;
 
   const handleShare = async () => {
+    const url = window.location.href;
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: album.title,
+          text: `شاهد ألبوم «${album.title}» (${album.photos.length} صورة)`,
+          url,
+        });
+        return;
+      } catch {
+        // fallback to clipboard
+      }
+    }
     try {
-      await navigator.clipboard.writeText(window.location.href);
+      await navigator.clipboard.writeText(url);
       setCopied(true);
       onShowToast('تم نسخ رابط الألبوم بنجاح');
       setTimeout(() => setCopied(false), 2000);
@@ -85,6 +157,54 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
     link.click();
     document.body.removeChild(link);
     onShowToast(`جاري تنزيل الصورة ${idx + 1}`);
+  };
+
+  const handleReactionClick = async (key: ReactionKey) => {
+    const alreadyActive = userReactions.includes(key);
+    onToggleReaction(album.id, key);
+    setReactions((prev) => ({
+      ...prev,
+      [key]: Math.max(0, (prev[key] || 0) + (alreadyActive ? -1 : 1)),
+    }));
+    try {
+      const res = await toggleAlbumReactionApi(album.id, key, alreadyActive ? 'remove' : 'add');
+      setReactions(res.reactions);
+    } catch {
+      // keep optimistic count
+    }
+  };
+
+  const handleCommentSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = commentText.trim();
+    if (trimmed.length < 2) {
+      onShowToast('يرجى كتابة تعليق لا يقل عن حرفين');
+      return;
+    }
+    setPostingComment(true);
+    try {
+      const res = await addAlbumCommentApi(album.id, {
+        author: commentAuthor.trim() || undefined,
+        content: trimmed,
+      });
+      setComments((prev) => [res.comment, ...prev]);
+      setCommentText('');
+      onShowToast('تم نشر تعليقك بنجاح');
+    } catch (err) {
+      onShowToast(err instanceof Error ? err.message : 'تعذر نشر التعليق');
+    } finally {
+      setPostingComment(false);
+    }
+  };
+
+  const handleDeleteComment = async (commentId: number) => {
+    try {
+      await deleteAlbumCommentApi(commentId);
+      setComments((prev) => prev.filter((c) => c.id !== commentId));
+      onShowToast('تم حذف التعليق');
+    } catch {
+      onShowToast('تعذر حذف التعليق');
+    }
   };
 
   return (
@@ -118,15 +238,34 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           <span className="max-w-[240px] truncate font-bold sm:max-w-md">{album.title}</span>
         </div>
 
-        <button
-          type="button"
-          onClick={() => onOpenLightbox(0, true)}
-          className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95 sm:text-sm"
-          style={{ backgroundColor: 'var(--accent)' }}
-        >
-          <Play size={15} weight="fill" aria-hidden="true" />
-          <span>عرض الشرائح</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {viewingProgress &&
+            viewingProgress.lastPhotoIndex > 0 &&
+            viewingProgress.lastPhotoIndex < album.photos.length - 1 && (
+              <button
+                type="button"
+                onClick={() => onOpenLightbox(viewingProgress.lastPhotoIndex, false)}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-extrabold transition-colors hover:opacity-90 sm:text-sm"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                <Clock size={15} weight="bold" aria-hidden="true" />
+                <span>تابع من الصورة {viewingProgress.lastPhotoIndex + 1}</span>
+              </button>
+            )}
+          <button
+            type="button"
+            onClick={() => onOpenLightbox(0, true)}
+            className="inline-flex cursor-pointer items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold text-white shadow-sm transition-opacity hover:opacity-95 sm:text-sm"
+            style={{ backgroundColor: 'var(--accent)' }}
+          >
+            <Play size={15} weight="fill" aria-hidden="true" />
+            <span>عرض الشرائح</span>
+          </button>
+        </div>
       </div>
 
       {/* Editorial Album Header Card */}
@@ -151,6 +290,26 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 }}
               >
                 {album.category}
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleFollowCategory(album.category)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors"
+                style={{
+                  backgroundColor: isCategoryFollowed
+                    ? 'var(--accent-soft)'
+                    : 'var(--bg-surface-muted)',
+                  borderColor: isCategoryFollowed ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: isCategoryFollowed ? 'var(--accent-text)' : 'var(--text-secondary)',
+                }}
+                aria-pressed={isCategoryFollowed}
+              >
+                {isCategoryFollowed ? (
+                  <BellRinging size={12} weight="fill" />
+                ) : (
+                  <Bell size={12} weight="bold" />
+                )}
+                <span>{isCategoryFollowed ? 'تتابع التصنيف ✓' : 'تابع التصنيف'}</span>
               </button>
               <span
                 className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold"
@@ -184,7 +343,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               </p>
             )}
 
-            {/* Stats & Featured People */}
+            {/* Stats */}
             <div className="flex flex-wrap items-center gap-4 pt-1 text-sm">
               <div
                 className="flex items-center gap-4 text-xs font-semibold sm:text-sm"
@@ -273,7 +432,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           </div>
         </div>
 
-        {/* People / Models & Tags Rows */}
+        {/* People / Models (with Follow Bell) & Tags Rows */}
         {(album.people.length > 0 || album.tags.length > 0) && (
           <div
             className="mt-5 space-y-3 border-t pt-4"
@@ -288,21 +447,47 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                   <Users size={14} weight="duotone" aria-hidden="true" />
                   الشخصيات / الموديلز:
                 </span>
-                {album.people.map((person) => (
-                  <button
-                    key={person}
-                    type="button"
-                    onClick={() => onSelectPerson(person)}
-                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition-colors hover:opacity-90"
-                    style={{
-                      backgroundColor: 'var(--accent-soft)',
-                      borderColor: 'var(--accent)',
-                      color: 'var(--accent-text)',
-                    }}
-                  >
-                    <span>{person}</span>
-                  </button>
-                ))}
+                {album.people.map((person) => {
+                  const following = Boolean(followedPeople[person]);
+                  return (
+                    <div
+                      key={person}
+                      className="inline-flex items-center overflow-hidden rounded-xl border"
+                      style={{
+                        backgroundColor: 'var(--accent-soft)',
+                        borderColor: 'var(--accent)',
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectPerson(person)}
+                        className="cursor-pointer px-3 py-1 text-xs font-bold transition-opacity hover:opacity-85"
+                        style={{ color: 'var(--accent-text)' }}
+                      >
+                        {person}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onToggleFollowPerson(person)}
+                        aria-label={following ? `إلغاء متابعة ${person}` : `متابعة ${person}`}
+                        title={following ? 'تتابع هذه الشخصية' : 'تابع ليصلك جديدها'}
+                        className="inline-flex cursor-pointer items-center gap-1 border-r px-2.5 py-1 text-[11px] font-bold transition-colors"
+                        style={{
+                          borderColor: 'var(--accent)',
+                          backgroundColor: following ? 'var(--accent)' : 'transparent',
+                          color: following ? '#ffffff' : 'var(--accent-text)',
+                        }}
+                      >
+                        {following ? (
+                          <BellRinging size={12} weight="fill" />
+                        ) : (
+                          <Bell size={12} weight="bold" />
+                        )}
+                        <span>{following ? 'متابَع' : 'تابع'}</span>
+                      </button>
+                    </div>
+                  );
+                })}
               </div>
             )}
 
@@ -365,7 +550,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
 
                 {/* Hover Overlay */}
                 <div
-                  className="absolute inset-0 flex flex-col justify-between p-2.5 opacity-0 transition-opacity duration-200 group-hover:opacity-100 focus-within:opacity-100"
+                  className="absolute inset-0 flex flex-col justify-between p-2.5 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100"
                   style={{
                     background:
                       'linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.08) 45%, rgba(0,0,0,0.75) 100%)',
@@ -432,6 +617,119 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
         </div>
       </section>
 
+      {/* 1-Tap Visual Micro-Reactions Bar */}
+      <section
+        aria-label="تفاعلك مع الألبوم"
+        className="rounded-3xl border p-4 sm:p-5"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+            ما رأيك في هذا الألبوم؟ اضغط للتفاعل السريع
+          </p>
+          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            تفاعلك يحسّن مختاراتك المخصصة
+          </span>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {REACTION_META.map((item) => {
+            const active = userReactions.includes(item.key);
+            const count = reactions[item.key] || 0;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => handleReactionClick(item.key)}
+                aria-pressed={active}
+                className="inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-1.5 rounded-2xl border px-3 py-2 text-xs font-bold transition-all active:scale-95"
+                style={{
+                  borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                  color: active ? 'var(--accent-text)' : 'var(--text-primary)',
+                }}
+              >
+                <span className="text-base leading-none" aria-hidden="true">
+                  {item.emoji}
+                </span>
+                <span>{item.label}</span>
+                {count > 0 && (
+                  <span
+                    className="tabular-nums-ar rounded-full px-1.5 py-0.5 text-[11px] font-extrabold"
+                    style={{
+                      backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
+                      color: active ? '#ffffff' : 'var(--text-muted)',
+                    }}
+                  >
+                    {count}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* High-Momentum "Up Next Album" Card (Zero Dead Ends — Above Ads & Comments) */}
+      {upNextAlbum && (
+        <section
+          aria-label="الألبوم التالي المقترح"
+          className="overflow-hidden rounded-3xl border p-4 sm:p-5"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--accent)',
+            boxShadow: 'var(--shadow-card)',
+          }}
+        >
+          <div className="flex flex-col gap-4 sm:flex-row sm:items-center">
+            <button
+              type="button"
+              onClick={() => onSelectAlbum(upNextAlbum)}
+              className="h-32 w-full shrink-0 cursor-pointer overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800 sm:h-28 sm:w-40"
+            >
+              <img
+                src={resolveAssetUrl(upNextAlbum.coverImage)}
+                alt={upNextAlbum.title}
+                className="h-full w-full object-cover transition-transform duration-500 hover:scale-105"
+              />
+            </button>
+            <div className="min-w-0 flex-1 space-y-1.5">
+              <span
+                className="inline-flex items-center gap-1 rounded-full px-3 py-0.5 text-[11px] font-extrabold"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-text)',
+                }}
+              >
+                <Sparkle size={12} weight="fill" />
+                <span>التالي مباشرة — ألبوم مقترح لك</span>
+              </span>
+              <h3 className="font-display line-clamp-2 text-lg font-extrabold sm:text-xl">
+                {upNextAlbum.title}
+              </h3>
+              <p className="tabular-nums-ar text-xs" style={{ color: 'var(--text-muted)' }}>
+                {upNextAlbum.category} • {upNextAlbum.photos.length} صورة
+                {upNextAlbum.people.length > 0
+                  ? ` • ${upNextAlbum.people.slice(0, 2).join('، ')}`
+                  : ''}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectAlbum(upNextAlbum)}
+              className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-extrabold text-white transition-opacity hover:opacity-95 active:scale-95"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <span>استعرض الألبوم التالي</span>
+              <ArrowLeft size={16} weight="bold" />
+            </button>
+          </div>
+        </section>
+      )}
+
       {/* Native Banner Ad */}
       <div className="pt-2">
         <NativeBannerAd />
@@ -439,7 +737,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
 
       {/* Related Albums Section */}
       {relatedAlbums.length > 0 && (
-        <section className="space-y-4 pt-4" aria-label="ألبومات مشابهة">
+        <section className="space-y-4 pt-2" aria-label="ألبومات مشابهة">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-xl font-extrabold">ألبومات مشابهة قد تعجبك</h2>
             <button
@@ -468,6 +766,105 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           </div>
         </section>
       )}
+
+      {/* Lightweight Comments Section */}
+      <section
+        aria-label="تعليقات الزوار"
+        className="rounded-3xl border p-5 sm:p-6"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <ChatCircleText size={20} weight="duotone" style={{ color: 'var(--accent)' }} />
+          <h2 className="font-display text-lg font-extrabold">
+            التعليقات ({comments.length})
+          </h2>
+        </div>
+
+        <form onSubmit={handleCommentSubmit} className="mt-4 space-y-3">
+          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <input
+              type="text"
+              value={commentAuthor}
+              onChange={(e) => setCommentAuthor(e.target.value)}
+              placeholder="اسمك (اختياري)"
+              maxLength={48}
+              className="h-10 rounded-xl border px-3 text-sm outline-none focus:border-[var(--accent)]"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            />
+            <div className="flex gap-2 sm:col-span-2">
+              <input
+                type="text"
+                value={commentText}
+                onChange={(e) => setCommentText(e.target.value)}
+                placeholder="اكتب رأيك أو تعليقك حول هذا الألبوم..."
+                maxLength={600}
+                className="h-10 flex-1 rounded-xl border px-3 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+              <button
+                type="submit"
+                disabled={postingComment}
+                className="inline-flex h-10 shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold text-white transition-opacity hover:opacity-95 disabled:opacity-60"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <PaperPlaneTilt size={15} weight="fill" />
+                <span>إرسال</span>
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {comments.length > 0 ? (
+          <div className="mt-5 space-y-2.5">
+            {comments.map((c) => (
+              <div
+                key={c.id}
+                className="flex items-start justify-between gap-3 rounded-2xl border p-3.5"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="min-w-0 space-y-1">
+                  <div className="flex items-center gap-2 text-xs">
+                    <span className="font-extrabold">{c.author}</span>
+                    <span style={{ color: 'var(--text-muted)' }}>•</span>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {formatArabicDate(c.createdAt)}
+                    </span>
+                  </div>
+                  <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {c.content}
+                  </p>
+                </div>
+                {isAdminLoggedIn && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteComment(c.id)}
+                    aria-label="حذف التعليق"
+                    className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg text-rose-500 hover:bg-rose-500/10"
+                  >
+                    <Trash size={15} weight="bold" />
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="mt-4 text-xs" style={{ color: 'var(--text-muted)' }}>
+            كن أول من يترك تعليقاً على هذا الألبوم.
+          </p>
+        )}
+      </section>
     </div>
   );
 };

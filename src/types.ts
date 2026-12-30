@@ -39,6 +39,94 @@ export interface PersonSummary {
   samples: string[];
 }
 
+export type ReactionKey = 'amazing' | 'creative' | 'quality' | 'loved';
+
+export type AlbumReactions = Record<ReactionKey, number>;
+
+export interface AlbumComment {
+  id: number;
+  albumId: string;
+  author: string;
+  content: string;
+  createdAt: string;
+}
+
+export interface ExplorePhotoItem {
+  photo: PhotoItem;
+  albumId: string;
+  albumSlug: string;
+  albumTitle: string;
+  albumCategory: string;
+  albumPhotoCount: number;
+  photoIndex: number;
+  people: string[];
+}
+
+export interface UpcomingDrop {
+  id: string;
+  slug: string;
+  title: string;
+  category: string;
+  people: string[];
+  scheduledAt: string;
+  coverImage: string;
+}
+
+export interface DiscoverPayload {
+  day: string;
+  albumOfTheDay: GalleryAlbum | null;
+  trending: GalleryAlbum[];
+  recentlyAdded: GalleryAlbum[];
+  bigCollections: GalleryAlbum[];
+  upcomingDrops: UpcomingDrop[];
+  popularPeople: PersonSummary[];
+}
+
+export interface FollowUpdateItem {
+  kind: 'person' | 'category';
+  name: string;
+  albumCount: number;
+  latestAlbum?: {
+    id: string;
+    slug: string;
+    title: string;
+    coverImage: string;
+    publishedAt: string;
+  };
+}
+
+export interface ViewingProgressEntry {
+  albumId: string;
+  slug: string;
+  title: string;
+  coverImage: string;
+  lastPhotoIndex: number;
+  totalPhotos: number;
+  percent: number;
+  lastViewedAt: string;
+}
+
+export type ViewingProgressMap = Record<string, ViewingProgressEntry>;
+
+export interface ExplorerStats {
+  streakDays: number;
+  longestStreak: number;
+  lastActiveDay: string;
+  todayDay: string;
+  todayAlbumsViewed: number;
+  dailyGoal: number;
+  totalAlbumsViewed: number;
+  totalPhotosViewed: number;
+  completedAlbumIds: string[];
+  exploreFeedSessions: number;
+}
+
+export interface FollowedEntityEntry {
+  name: string;
+  lastSeenAlbumCount: number;
+  followedAt: string;
+}
+
 export type SortMode = 'popular' | 'newest' | 'top-rated' | 'trending';
 export type ViewMode = 'grid-dense' | 'grid-editorial';
 export type ActiveTab = 'discover' | 'categories' | 'people' | 'favorites' | 'admin';

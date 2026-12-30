@@ -9,17 +9,28 @@ import { getSiteSettings, initAdminDefaults, requireAdmin } from './auth';
 import { seedIfEmpty } from './seed';
 import { adminRouter } from './admin-routes';
 import {
+  addAlbumComment,
   createAlbum,
   deleteAlbum,
+  deleteAlbumComment,
   getAlbumBySlug,
+  getAlbumComments,
+  getAlbumReactions,
+  getDiscoverPayload,
+  getExplorePhotos,
+  getFollowedUpdates,
+  getPersonalizedRecommendations,
   getPopularTags,
+  getRandomAlbum,
   getStats,
   listAlbums,
   listCategories,
   listPeople,
+  recordAnalyticsEvent,
+  toggleAlbumReaction,
   toggleLikeAlbum,
 } from './repository';
-import type { SortMode } from '../src/types';
+import type { ReactionKey, SortMode } from '../src/types';
 
 // Initialize SQLite schema, admin defaults, and seed initial data if empty
 initDatabase();
@@ -98,12 +109,105 @@ function buildCoreRouter(): Router {
   // Mount Admin API router
   router.use('/api/admin', adminRouter);
 
+  // Dynamic PWA Web App Manifest (respects BASE_PATH automatically)
+  router.get('/manifest.webmanifest', (_req, res) => {
+    const settings = getSiteSettings();
+    const scopePath = BASE_PATH ? `${BASE_PATH}/` : '/';
+    res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.json({
+      name: `${settings.siteName} — ${settings.siteTagline}`,
+      short_name: settings.siteName,
+      description: settings.siteDescription,
+      lang: 'ar',
+      dir: 'rtl',
+      start_url: scopePath,
+      scope: scopePath,
+      display: 'standalone',
+      background_color: '#f7f5f0',
+      theme_color: '#c25624',
+      orientation: 'portrait-primary',
+      icons: [
+        {
+          src: `${scopePath}favicon.svg`,
+          sizes: 'any',
+          type: 'image/svg+xml',
+          purpose: 'any maskable',
+        },
+      ],
+    });
+  });
+
   // Public site settings & categories
   router.get('/api/settings', (_req, res) => {
     res.json({
       settings: getSiteSettings(),
       categories: listCategories().map((c) => c.name),
     });
+  });
+
+  // Discovery rails (Album of the Day, Trending This Week, Big Collections, Upcoming Drops)
+  router.get('/api/discover', (_req, res) => {
+    res.setHeader('Cache-Control', 'public, max-age=60');
+    res.json(getDiscoverPayload());
+  });
+
+  // Zero-login personalized recommendations ("Because you viewed…")
+  router.post('/api/recommendations', (req, res) => {
+    const seedAlbumIds = Array.isArray(req.body?.seedAlbumIds)
+      ? req.body.seedAlbumIds.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const excludeIds = Array.isArray(req.body?.excludeIds)
+      ? req.body.excludeIds.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const people = Array.isArray(req.body?.people)
+      ? req.body.people.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const limit = Number(req.body?.limit) || 8;
+    res.json(getPersonalizedRecommendations({ seedAlbumIds, excludeIds, people, limit }));
+  });
+
+  // Followed people & categories update check
+  router.post('/api/updates', (req, res) => {
+    const people = Array.isArray(req.body?.people)
+      ? req.body.people.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    const categories = Array.isArray(req.body?.categories)
+      ? req.body.categories.filter((x: unknown): x is string => typeof x === 'string')
+      : [];
+    res.json({ items: getFollowedUpdates({ people, categories }) });
+  });
+
+  // Full-screen Explore Photo Feed
+  router.get('/api/explore-photos', (req, res) => {
+    const limit = Number(req.query.limit) || 40;
+    res.json({ items: getExplorePhotos(limit) });
+  });
+
+  // Lightweight first-party analytics (feeds 7-day Trending)
+  const BOT_UA_RE = /bot|crawl|spider|slurp|curl|wget|headless|lighthouse/i;
+  router.post('/api/analytics/track', (req, res) => {
+    const ua = String(req.headers['user-agent'] || '');
+    if (BOT_UA_RE.test(ua)) {
+      res.status(204).end();
+      return;
+    }
+    const eventType = typeof req.body?.eventType === 'string' ? req.body.eventType : 'pageview';
+    const albumId = typeof req.body?.albumId === 'string' ? req.body.albumId : null;
+    const query = typeof req.body?.query === 'string' ? req.body.query : '';
+    recordAnalyticsEvent(eventType, albumId, query);
+    res.status(204).end();
+  });
+
+  // Random album ("Surprise Me") — must be registered before /api/albums/:slug
+  router.get('/api/albums/random', (req, res) => {
+    const excludeId = typeof req.query.exclude === 'string' ? req.query.exclude : undefined;
+    const album = getRandomAlbum(excludeId);
+    if (!album) {
+      res.status(404).json({ error: 'لا توجد ألبومات متاحة حالياً.' });
+      return;
+    }
+    res.json({ album });
   });
 
   router.get('/api/categories', (_req, res) => {
@@ -145,14 +249,72 @@ function buildCoreRouter(): Router {
     res.json({ tags: getPopularTags() });
   });
 
-  // Single album by slug (increments view count)
+  // Single album by slug (increments view count + tracks 7-day trending analytics)
   router.get('/api/albums/:slug', (req, res) => {
     const result = getAlbumBySlug(req.params.slug, true);
     if (!result) {
       res.status(404).json({ error: 'الألبوم غير موجود.' });
       return;
     }
-    res.json(result);
+    const ua = String(req.headers['user-agent'] || '');
+    if (!/bot|crawl|spider|slurp|curl|wget|headless|lighthouse/i.test(ua)) {
+      recordAnalyticsEvent('album_view', result.album.id);
+    }
+    res.json({
+      ...result,
+      reactions: getAlbumReactions(result.album.id),
+      comments: getAlbumComments(result.album.id),
+    });
+  });
+
+  // Album Reactions
+  router.get('/api/albums/:id/reactions', (req, res) => {
+    res.json({ reactions: getAlbumReactions(req.params.id) });
+  });
+
+  router.post('/api/albums/:id/reactions', (req, res) => {
+    const reaction = typeof req.body?.reaction === 'string' ? (req.body.reaction as ReactionKey) : 'loved';
+    const action = req.body?.action === 'remove' ? 'remove' : 'add';
+    const reactions = toggleAlbumReaction(req.params.id, reaction, action);
+    if (!reactions) {
+      res.status(404).json({ error: 'الألبوم غير موجود.' });
+      return;
+    }
+    res.json({ reactions });
+  });
+
+  // Album Comments
+  router.get('/api/albums/:id/comments', (req, res) => {
+    res.json({ comments: getAlbumComments(req.params.id) });
+  });
+
+  router.post('/api/albums/:id/comments', (req, res) => {
+    const author = typeof req.body?.author === 'string' ? req.body.author : '';
+    const content = typeof req.body?.content === 'string' ? req.body.content : '';
+    try {
+      const comment = addAlbumComment(req.params.id, author, content);
+      if (!comment) {
+        res.status(404).json({ error: 'الألبوم غير موجود.' });
+        return;
+      }
+      res.status(201).json({ comment });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'تعذر إضافة التعليق.' });
+    }
+  });
+
+  router.delete('/api/admin/comments/:id', requireAdmin, (req, res) => {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) {
+      res.status(400).json({ error: 'معرف تعليق غير صالح.' });
+      return;
+    }
+    const ok = deleteAlbumComment(id);
+    if (!ok) {
+      res.status(404).json({ error: 'التعليق غير موجود.' });
+      return;
+    }
+    res.json({ ok: true, id });
   });
 
   // Create album with multipart image uploads (Admin only)
@@ -214,6 +376,9 @@ function buildCoreRouter(): Router {
     if (!updated) {
       res.status(404).json({ error: 'الألبوم غير موجود.' });
       return;
+    }
+    if (liked) {
+      recordAnalyticsEvent('album_like', req.params.id);
     }
     res.json(updated);
   });

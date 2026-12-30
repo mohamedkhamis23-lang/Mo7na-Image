@@ -131,6 +131,32 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS album_reactions (
+      album_id TEXT NOT NULL,
+      reaction TEXT NOT NULL,
+      count INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (album_id, reaction),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS album_comments (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      album_id TEXT NOT NULL,
+      author TEXT NOT NULL DEFAULT 'زائر',
+      content TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS analytics_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      event_type TEXT NOT NULL,
+      album_id TEXT,
+      query TEXT NOT NULL DEFAULT '',
+      day TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
     CREATE INDEX IF NOT EXISTS idx_albums_category ON albums(category);
     CREATE INDEX IF NOT EXISTS idx_albums_creator ON albums(creator_name);
     CREATE INDEX IF NOT EXISTS idx_albums_published ON albums(published_at);
@@ -139,7 +165,16 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_people_name ON people(name);
     CREATE INDEX IF NOT EXISTS idx_album_people_person ON album_people(person_id);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+    CREATE INDEX IF NOT EXISTS idx_album_comments_album ON album_comments(album_id, id DESC);
+    CREATE INDEX IF NOT EXISTS idx_analytics_day_album ON analytics_events(day, album_id);
+    CREATE INDEX IF NOT EXISTS idx_analytics_type_day ON analytics_events(event_type, day);
   `);
+
+  // Non-destructive migration: add optional scheduled_at column for upcoming album drop countdowns
+  const albumCols = db.prepare('PRAGMA table_info(albums)').all() as unknown as { name: string }[];
+  if (!albumCols.some((c) => c.name === 'scheduled_at')) {
+    db.exec('ALTER TABLE albums ADD COLUMN scheduled_at TEXT');
+  }
 }
 
 export function logAdminAction(

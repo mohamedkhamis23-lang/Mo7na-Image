@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Images, Heart, ThumbsUp, Eye, User } from '@phosphor-icons/react';
 import { GalleryAlbum, ViewMode } from '../types';
 import { formatCompactNumber } from '../utils/format';
@@ -8,6 +8,7 @@ interface AlbumCardProps {
   album: GalleryAlbum;
   viewMode: ViewMode;
   isFavorite: boolean;
+  progressPercent?: number;
   onToggleFavorite: (albumId: string) => void;
   onOpenAlbum: (album: GalleryAlbum) => void;
   onSelectTag: (tag: string) => void;
@@ -18,21 +19,38 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
   album,
   viewMode,
   isFavorite,
+  progressPercent,
   onToggleFavorite,
   onOpenAlbum,
   onSelectTag,
   onSelectPerson,
 }) => {
   const [previewIdx, setPreviewIdx] = useState(0);
+  const [isHovering, setIsHovering] = useState(false);
+  const [manualScrub, setManualScrub] = useState(false);
   const previewPhotos = album.photos.slice(0, 4);
   const activeImage = previewPhotos[previewIdx]?.src ?? album.coverImage;
+
+  // Auto-cycle preview thumbnails on desktop hover for visual curiosity
+  useEffect(() => {
+    if (!isHovering || manualScrub || previewPhotos.length <= 1) return;
+    const t = window.setInterval(() => {
+      setPreviewIdx((prev) => (prev + 1) % previewPhotos.length);
+    }, 1150);
+    return () => window.clearInterval(t);
+  }, [isHovering, manualScrub, previewPhotos.length]);
 
   const isDense = viewMode === 'grid-dense';
 
   return (
     <article
       className="surface-card group relative flex flex-col overflow-hidden rounded-2xl"
-      onMouseLeave={() => setPreviewIdx(0)}
+      onMouseEnter={() => setIsHovering(true)}
+      onMouseLeave={() => {
+        setIsHovering(false);
+        setManualScrub(false);
+        setPreviewIdx(0);
+      }}
     >
       {/* Cover Image Area */}
       <div
@@ -121,7 +139,10 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
                 <button
                   key={p.id}
                   type="button"
-                  onMouseEnter={() => setPreviewIdx(idx)}
+                  onMouseEnter={() => {
+                    setManualScrub(true);
+                    setPreviewIdx(idx);
+                  }}
                   onClick={() => onOpenAlbum(album)}
                   aria-label={`معاينة الصورة ${idx + 1}`}
                   className="h-1 cursor-pointer rounded-full transition-colors"
@@ -134,6 +155,19 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
             </div>
           )}
         </div>
+
+        {/* Subtle viewing progress bar for partially viewed albums */}
+        {typeof progressPercent === 'number' && progressPercent > 0 && progressPercent < 100 && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-black/40">
+            <div
+              className="h-full"
+              style={{
+                width: `${progressPercent}%`,
+                backgroundColor: 'var(--accent)',
+              }}
+            />
+          </div>
+        )}
       </div>
 
       {/* Editorial Card Footer */}
