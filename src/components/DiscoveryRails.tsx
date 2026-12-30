@@ -466,7 +466,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
               </h2>
               {discover.albumOfTheDay.description && (
                 <p
-                  className="mt-1 line-clamp-2 text-xs leading-relaxed sm:text-sm"
+                  className="mt-1 line-clamp-2 whitespace-pre-line text-xs leading-relaxed sm:text-sm"
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   {discover.albumOfTheDay.description}

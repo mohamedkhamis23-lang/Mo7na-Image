@@ -336,7 +336,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
 
             {album.description && (
               <p
-                className="text-sm leading-relaxed sm:text-base"
+                className="whitespace-pre-line text-sm leading-relaxed sm:text-base"
                 style={{ color: 'var(--text-secondary)' }}
               >
                 {album.description}
@@ -842,7 +842,10 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                       {formatArabicDate(c.createdAt)}
                     </span>
                   </div>
-                  <p className="text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  <p
+                    className="whitespace-pre-line text-sm leading-relaxed"
+                    style={{ color: 'var(--text-secondary)' }}
+                  >
                     {c.content}
                   </p>
                 </div>

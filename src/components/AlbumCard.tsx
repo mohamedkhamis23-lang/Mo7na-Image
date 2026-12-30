@@ -184,7 +184,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
 
           {!isDense && album.description && (
             <p
-              className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
+              className="mt-1.5 line-clamp-2 whitespace-pre-line text-xs leading-relaxed"
               style={{ color: 'var(--text-secondary)' }}
             >
               {album.description}

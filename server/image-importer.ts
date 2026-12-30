@@ -106,7 +106,9 @@ export function stripHtmlToText(html: string): string {
   if (!html) return '';
   const withBreaks = html
     .replace(/<br\s*\/?>/gi, '\n')
-    .replace(/<\/(?:p|div|li|h[1-6]|blockquote)>/gi, '\n');
+    .replace(/<\/p>/gi, '\n\n')
+    .replace(/<\/(?:div|li|h[1-6]|blockquote)>/gi, '\n')
+    .replace(/<(?:p|div|li|h[1-6]|blockquote)\b[^>]*>/gi, '\n');
   const withoutTags = withBreaks.replace(/<[^>]+>/g, ' ');
   return decodeHtmlEntities(withoutTags)
     .replace(/\r/g, '')
