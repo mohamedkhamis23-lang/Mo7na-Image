@@ -36,13 +36,31 @@ export function verifyPassword(password: string, storedHash: string): boolean {
 }
 
 export function initAdminDefaults(): void {
+  const defaultUser = (process.env.ADMIN_USERNAME || 'admin').trim();
+  const envPass = (process.env.ADMIN_PASSWORD || '').trim();
+  const hasRealEnvPass = Boolean(envPass && envPass !== 'CHANGE_ME_TO_A_STRONG_PASSWORD');
+
   const existing = db.prepare('SELECT COUNT(*) as c FROM admin_users').get() as { c: number };
   if (existing.c === 0) {
-    const defaultUser = process.env.ADMIN_USERNAME || 'admin';
-    const defaultPass = process.env.ADMIN_PASSWORD || 'admin1234';
+    const initialPass = hasRealEnvPass ? envPass : 'admin1234';
     db.prepare(
       'INSERT INTO admin_users (username, display_name, password_hash) VALUES (?, ?, ?)'
-    ).run(defaultUser, 'المدير العام', hashPassword(defaultPass));
+    ).run(defaultUser, 'المدير العام', hashPassword(initialPass));
+  } else if (hasRealEnvPass) {
+    const adminRow = db
+      .prepare('SELECT id, password_hash FROM admin_users WHERE username = ?')
+      .get(defaultUser) as unknown as { id: number; password_hash: string } | undefined;
+    if (
+      adminRow &&
+      (verifyPassword('admin1234', adminRow.password_hash) ||
+        process.env.SYNC_ADMIN_PASSWORD === 'true')
+    ) {
+      db.prepare('UPDATE admin_users SET password_hash = ? WHERE id = ?').run(
+        hashPassword(envPass),
+        adminRow.id
+      );
+      db.prepare('DELETE FROM admin_sessions WHERE user_id = ?').run(adminRow.id);
+    }
   }
 
   const defaults: Record<string, string> = {
