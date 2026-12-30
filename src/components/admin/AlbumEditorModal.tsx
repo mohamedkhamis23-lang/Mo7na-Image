@@ -1,0 +1,394 @@
+import React, { useRef, useState } from 'react';
+import {
+  X,
+  FloppyDisk,
+  Trash,
+  UploadSimple,
+  Star,
+  Check,
+  SpinnerGap,
+} from '@phosphor-icons/react';
+import { GalleryAlbum } from '../../types';
+import { adminApi } from '../../services/adminApi';
+import { resolveAssetUrl } from '../../utils/paths';
+
+interface AlbumEditorModalProps {
+  album: GalleryAlbum;
+  categories: string[];
+  onClose: () => void;
+  onSaved: (updated: GalleryAlbum) => void;
+  onNotify: (msg: string) => void;
+}
+
+export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
+  album,
+  categories,
+  onClose,
+  onSaved,
+  onNotify,
+}) => {
+  const [currentAlbum, setCurrentAlbum] = useState<GalleryAlbum>(album);
+  const [title, setTitle] = useState(album.title);
+  const [description, setDescription] = useState(album.description);
+  const [category, setCategory] = useState(album.category);
+  const [creatorName, setCreatorName] = useState(album.creator.name);
+  const [creatorVerified, setCreatorVerified] = useState(Boolean(album.creator.verified));
+  const [featured, setFeatured] = useState(Boolean(album.featured));
+  const [rating, setRating] = useState(album.rating);
+  const [tagsText, setTagsText] = useState(album.tags.join('، '));
+  const [coverImage, setCoverImage] = useState(album.coverImage);
+
+  const [saving, setSaving] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [error, setError] = useState('');
+  const addPhotosInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!title.trim()) {
+      setError('يرجى إدخال عنوان الألبوم.');
+      return;
+    }
+    setSaving(true);
+    setError('');
+    try {
+      const { album: updated } = await adminApi.updateAlbum(currentAlbum.id, {
+        title: title.trim(),
+        description: description.trim(),
+        category,
+        creatorName: creatorName.trim(),
+        creatorVerified,
+        featured,
+        rating,
+        coverImage,
+        tags: tagsText,
+      });
+      onNotify('تم حفظ تعديلات الألبوم بنجاح');
+      onSaved(updated);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حفظ التعديلات.');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleAddPhotos = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList).filter((f) => f.type.startsWith('image/'));
+    if (files.length === 0) return;
+
+    setUploadingPhotos(true);
+    setError('');
+    try {
+      const { album: updated } = await adminApi.addPhotosToAlbum(currentAlbum.id, files);
+      setCurrentAlbum(updated);
+      onNotify(`تمت إضافة ${files.length} صور إلى الألبوم`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر إضافة الصور.');
+    } finally {
+      setUploadingPhotos(false);
+      if (addPhotosInputRef.current) addPhotosInputRef.current.value = '';
+    }
+  };
+
+  const handleDeletePhoto = async (photoId: string) => {
+    setError('');
+    try {
+      const { album: updated } = await adminApi.deletePhotoFromAlbum(currentAlbum.id, photoId);
+      setCurrentAlbum(updated);
+      setCoverImage(updated.coverImage);
+      onNotify('تم حذف الصورة من الألبوم');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر حذف الصورة.');
+    }
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="edit-album-title"
+      onClick={() => !saving && onClose()}
+    >
+      <div
+        className="max-h-[92dvh] w-full max-w-3xl overflow-y-auto rounded-3xl border p-5 shadow-2xl sm:p-7"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="mb-5 flex items-center justify-between border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div>
+            <h2 id="edit-album-title" className="font-display text-xl font-extrabold">
+              تعديل الألبوم وإدارة الصور
+            </h2>
+            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+              {currentAlbum.slug} • {currentAlbum.photos.length} صورة
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl hover:bg-black/10 dark:hover:bg-white/10"
+            aria-label="إغلاق"
+          >
+            <X size={20} weight="bold" />
+          </button>
+        </div>
+
+        {error && (
+          <div
+            role="alert"
+            className="mb-4 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-semibold text-rose-600 dark:text-rose-400"
+          >
+            {error}
+          </div>
+        )}
+
+        <form onSubmit={handleSave} className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div className="sm:col-span-2">
+              <label htmlFor="ed-title" className="mb-1 block text-xs font-bold">
+                عنوان الألبوم
+              </label>
+              <input
+                id="ed-title"
+                type="text"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+                className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ed-cat" className="mb-1 block text-xs font-bold">
+                التصنيف
+              </label>
+              <select
+                id="ed-cat"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+                className="h-10 w-full rounded-xl border px-3 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {Array.from(new Set([category, ...categories])).map((c) => (
+                  <option key={c} value={c}>
+                    {c}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="ed-creator" className="mb-1 block text-xs font-bold">
+                اسم المصور
+              </label>
+              <input
+                id="ed-creator"
+                type="text"
+                value={creatorName}
+                onChange={(e) => setCreatorName(e.target.value)}
+                className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+            </div>
+
+            <div className="sm:col-span-2">
+              <label htmlFor="ed-desc" className="mb-1 block text-xs font-bold">
+                الوصف
+              </label>
+              <textarea
+                id="ed-desc"
+                rows={2}
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+                className="w-full rounded-xl border p-3 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ed-tags" className="mb-1 block text-xs font-bold">
+                الوسوم (مفصولة بفاصلة)
+              </label>
+              <input
+                id="ed-tags"
+                type="text"
+                value={tagsText}
+                onChange={(e) => setTagsText(e.target.value)}
+                className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+            </div>
+
+            <div>
+              <label htmlFor="ed-rating" className="mb-1 block text-xs font-bold">
+                التقييم (1 - 100%)
+              </label>
+              <input
+                id="ed-rating"
+                type="number"
+                min={1}
+                max={100}
+                value={rating}
+                onChange={(e) => setRating(Number(e.target.value))}
+                className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Toggles */}
+          <div className="flex flex-wrap items-center gap-5 pt-1">
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={featured}
+                onChange={(e) => setFeatured(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <Star size={16} weight="fill" className="text-amber-500" />
+              <span>ألبوم مميز (يظهر في الرائج)</span>
+            </label>
+
+            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
+              <input
+                type="checkbox"
+                checked={creatorVerified}
+                onChange={(e) => setCreatorVerified(e.target.checked)}
+                className="h-4 w-4 accent-[var(--accent)]"
+              />
+              <span>شارة مصور موثق</span>
+            </label>
+          </div>
+
+          {/* Album Photos Manager */}
+          <div
+            className="space-y-3 rounded-2xl border p-4"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-extrabold">صور الألبوم ({currentAlbum.photos.length})</h3>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  اضغط «غلاف» لتعيين أي صورة كغلاف رئيسي للألبوم، أو أضف صوراً جديدة
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={uploadingPhotos}
+                onClick={() => addPhotosInputRef.current?.click()}
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition-colors hover:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {uploadingPhotos ? (
+                  <SpinnerGap size={14} className="animate-spin" />
+                ) : (
+                  <UploadSimple size={14} weight="bold" />
+                )}
+                <span>{uploadingPhotos ? 'جاري الرفع...' : 'إضافة صور'}</span>
+              </button>
+              <input
+                ref={addPhotosInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                className="hidden"
+                onChange={(e) => handleAddPhotos(e.target.files)}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
+              {currentAlbum.photos.map((photo) => {
+                const isCover = coverImage === photo.src;
+                return (
+                  <div
+                    key={photo.id}
+                    className={`group relative aspect-square overflow-hidden rounded-xl border-2 ${
+                      isCover ? 'border-[var(--accent)]' : 'border-transparent'
+                    }`}
+                  >
+                    <img src={resolveAssetUrl(photo.src)} alt={photo.caption} className="h-full w-full object-cover" />
+                    <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setCoverImage(photo.src)}
+                        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-white"
+                      >
+                        {isCover && <Check size={10} weight="bold" />}
+                        <span>{isCover ? 'الغلاف' : 'تعيين غلاف'}</span>
+                      </button>
+
+                      {currentAlbum.photos.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => handleDeletePhoto(photo.id)}
+                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white hover:bg-rose-600"
+                          aria-label="حذف الصورة"
+                        >
+                          <Trash size={12} weight="bold" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={onClose}
+              className="h-10 cursor-pointer rounded-xl border px-4 text-sm font-bold"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+            >
+              إلغاء
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-5 text-sm font-bold text-white shadow-sm"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              {saving ? (
+                <SpinnerGap size={16} className="animate-spin" />
+              ) : (
+                <FloppyDisk size={16} weight="bold" />
+              )}
+              <span>{saving ? 'جاري الحفظ...' : 'حفظ التغييرات'}</span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+};

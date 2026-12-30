@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: "IBM Plex Sans Arabic", "Cairo", system-ui, -apple-system, sans-serif;
+  --font-display: "Cairo", "IBM Plex Sans Arabic", system-ui, sans-serif;
+}
+
+:root {
+  --bg-page: #f7f5f0;
+  --bg-surface: #ffffff;
+  --bg-surface-muted: #efeae1;
+  --bg-elevated: #ffffff;
+  --border-subtle: #e5dfd3;
+  --border-strong: #d3c9b8;
+  --text-primary: #181512;
+  --text-secondary: #585047;
+  --text-muted: #786f64;
+  --accent: #c25624;
+  --accent-hover: #a74619;
+  --accent-soft: #faeae2;
+  --accent-text: #9d3f14;
+  --rating-high: #1f7a4c;
+  --shadow-card: 0 1px 2px rgba(24, 21, 18, 0.05), 0 4px 14px rgba(24, 21, 18, 0.04);
+  --shadow-card-hover: 0 10px 28px rgba(24, 21, 18, 0.11);
+}
+
+.dark {
+  --bg-page: #11100e;
+  --bg-surface: #1a1815;
+  --bg-surface-muted: #24211c;
+  --bg-elevated: #211e1a;
+  --border-subtle: #2d2923;
+  --border-strong: #3d372f;
+  --text-primary: #f5f1e8;
+  --text-secondary: #b9b0a3;
+  --text-muted: #8e8579;
+  --accent: #e57a44;
+  --accent-hover: #f08d5a;
+  --accent-soft: rgba(229, 122, 68, 0.15);
+  --accent-text: #f39b6e;
+  --rating-high: #3cc67d;
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 4px 16px rgba(0, 0, 0, 0.22);
+  --shadow-card-hover: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    scroll-behavior: smooth;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100dvh;
+    background-color: var(--bg-page);
+    color: var(--text-primary);
+    transition: background-color 200ms ease, color 200ms ease;
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+/* Custom utility classes using semantic tokens */
+.surface-card {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-card);
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              box-shadow 220ms cubic-bezier(0.22, 1, 0.36, 1),
+              border-color 200ms ease;
+}
+
+.surface-card:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-card-hover);
+}
+
+.tabular-nums-ar {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Hide scrollbars cleanly for horizontal tag strips */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

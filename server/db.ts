@@ -1,0 +1,136 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+const DATA_DIR = process.env.DATA_DIR
+  ? path.resolve(process.env.DATA_DIR)
+  : path.resolve(process.cwd(), 'server', 'data');
+export const UPLOADS_DIR = process.env.UPLOADS_DIR
+  ? path.resolve(process.env.UPLOADS_DIR)
+  : process.env.DATA_DIR
+    ? path.join(DATA_DIR, 'uploads')
+    : path.resolve(process.cwd(), 'server', 'uploads');
+
+export const DB_PATH = process.env.DATABASE_PATH
+  ? path.resolve(process.env.DATABASE_PATH)
+  : path.join(DATA_DIR, 'marid.db');
+
+fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(UPLOADS_DIR, { recursive: true });
+
+export const db = new DatabaseSync(DB_PATH);
+
+export function closeDatabase(): void {
+  try {
+    db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+  } catch {
+    // ignore checkpoint errors on exit
+  }
+  try {
+    db.close();
+  } catch {
+    // ignore close errors
+  }
+}
+
+export function initDatabase(): void {
+  db.exec(`
+    PRAGMA foreign_keys = ON;
+    PRAGMA journal_mode = WAL;
+
+    CREATE TABLE IF NOT EXISTS categories (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS albums (
+      id TEXT PRIMARY KEY,
+      slug TEXT UNIQUE NOT NULL,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      cover_image TEXT NOT NULL,
+      category TEXT NOT NULL,
+      creator_name TEXT NOT NULL,
+      creator_handle TEXT NOT NULL,
+      creator_verified INTEGER NOT NULL DEFAULT 0,
+      views INTEGER NOT NULL DEFAULT 0,
+      likes INTEGER NOT NULL DEFAULT 0,
+      rating INTEGER NOT NULL DEFAULT 95,
+      published_at TEXT NOT NULL,
+      featured INTEGER NOT NULL DEFAULT 0,
+      is_user_created INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL DEFAULT (unixepoch())
+    );
+
+    CREATE TABLE IF NOT EXISTS photos (
+      id TEXT PRIMARY KEY,
+      album_id TEXT NOT NULL,
+      src TEXT NOT NULL,
+      caption TEXT NOT NULL DEFAULT '',
+      width INTEGER NOT NULL DEFAULT 1600,
+      height INTEGER NOT NULL DEFAULT 2000,
+      aspect_ratio TEXT NOT NULL DEFAULT 'portrait',
+      camera TEXT,
+      location TEXT,
+      sort_order INTEGER NOT NULL DEFAULT 0,
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS album_tags (
+      album_id TEXT NOT NULL,
+      tag TEXT NOT NULL,
+      PRIMARY KEY (album_id, tag),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_users (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      username TEXT UNIQUE NOT NULL,
+      display_name TEXT NOT NULL DEFAULT 'المدير العام',
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_sessions (
+      token TEXT PRIMARY KEY,
+      user_id INTEGER NOT NULL REFERENCES admin_users(id) ON DELETE CASCADE,
+      expires_at TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS site_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS admin_audit_logs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      admin_username TEXT NOT NULL,
+      action TEXT NOT NULL,
+      target TEXT NOT NULL DEFAULT '',
+      details TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_albums_category ON albums(category);
+    CREATE INDEX IF NOT EXISTS idx_albums_creator ON albums(creator_name);
+    CREATE INDEX IF NOT EXISTS idx_albums_published ON albums(published_at);
+    CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(album_id, sort_order);
+    CREATE INDEX IF NOT EXISTS idx_tags_tag ON album_tags(tag);
+    CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
+  `);
+}
+
+export function logAdminAction(
+  adminUsername: string,
+  action: string,
+  target = '',
+  details = ''
+): void {
+  db.prepare(
+    'INSERT INTO admin_audit_logs (admin_username, action, target, details) VALUES (?, ?, ?, ?)'
+  ).run(adminUsername, action, target, details);
+}

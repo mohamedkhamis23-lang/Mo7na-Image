@@ -1,0 +1,221 @@
+import React, { useState } from 'react';
+import {
+  Images,
+  Heart,
+  ThumbsUp,
+  Eye,
+  SealCheck,
+} from '@phosphor-icons/react';
+import { GalleryAlbum, ViewMode } from '../types';
+import { formatCompactNumber } from '../utils/format';
+import { resolveAssetUrl } from '../utils/paths';
+
+interface AlbumCardProps {
+  album: GalleryAlbum;
+  viewMode: ViewMode;
+  isFavorite: boolean;
+  onToggleFavorite: (albumId: string) => void;
+  onOpenAlbum: (album: GalleryAlbum) => void;
+  onSelectTag: (tag: string) => void;
+  onSelectCreator: (creatorName: string) => void;
+}
+
+export const AlbumCard: React.FC<AlbumCardProps> = ({
+  album,
+  viewMode,
+  isFavorite,
+  onToggleFavorite,
+  onOpenAlbum,
+  onSelectTag,
+  onSelectCreator,
+}) => {
+  const [previewIdx, setPreviewIdx] = useState(0);
+  const previewPhotos = album.photos.slice(0, 4);
+  const activeImage = previewPhotos[previewIdx]?.src ?? album.coverImage;
+
+  const isDense = viewMode === 'grid-dense';
+
+  return (
+    <article
+      className="surface-card group relative flex flex-col overflow-hidden rounded-2xl"
+      onMouseLeave={() => setPreviewIdx(0)}
+    >
+      {/* Cover Image Area */}
+      <div
+        className={`relative w-full cursor-pointer overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${
+          isDense ? 'aspect-[4/5]' : 'aspect-[4/3]'
+        }`}
+        onClick={() => onOpenAlbum(album)}
+        role="button"
+        tabIndex={0}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onOpenAlbum(album);
+          }
+        }}
+        aria-label={`فتح ألبوم ${album.title} (${album.photos.length} صورة)`}
+      >
+        <img
+          src={resolveAssetUrl(activeImage)}
+          alt={album.title}
+          loading="lazy"
+          className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+        />
+
+        {/* Subtle Top & Bottom Gradient Vignettes */}
+        <div
+          className="pointer-events-none absolute inset-x-0 top-0 h-20"
+          style={{
+            background:
+              'linear-gradient(to bottom, rgba(16,14,12,0.58) 0%, rgba(16,14,12,0) 100%)',
+          }}
+        />
+        <div
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-24"
+          style={{
+            background:
+              'linear-gradient(to top, rgba(16,14,12,0.78) 0%, rgba(16,14,12,0) 100%)',
+          }}
+        />
+
+        {/* Top-Right Badge: Photo Count */}
+        <div className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
+          <Images size={13} weight="bold" aria-hidden="true" />
+          <span className="tabular-nums-ar">{album.photos.length} صورة</span>
+        </div>
+
+        {/* Top-Left: Favorite Toggle */}
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            onToggleFavorite(album.id);
+          }}
+          className="absolute left-2.5 top-2.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform duration-150 hover:scale-110 hover:bg-black/75"
+          aria-label={isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+          aria-pressed={isFavorite}
+        >
+          <Heart
+            size={16}
+            weight={isFavorite ? 'fill' : 'bold'}
+            className={isFavorite ? 'text-rose-400' : 'text-white'}
+          />
+        </button>
+
+        {/* Bottom Overlay Stats & Quick Scrub Preview Bars */}
+        <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col gap-2">
+          <div className="flex items-center justify-between text-[11px] font-semibold text-white/95">
+            <span className="inline-flex items-center gap-1 rounded-md bg-black/45 px-1.5 py-0.5 backdrop-blur-xs">
+              <ThumbsUp size={12} weight="fill" className="text-emerald-400" aria-hidden="true" />
+              <span className="tabular-nums-ar">{album.rating}%</span>
+            </span>
+
+            <span className="inline-flex items-center gap-1 rounded-md bg-black/45 px-1.5 py-0.5 backdrop-blur-xs">
+              <Eye size={12} weight="bold" aria-hidden="true" />
+              <span className="tabular-nums-ar">{formatCompactNumber(album.views)}</span>
+            </span>
+          </div>
+
+          {/* Interactive Hover Scrub Indicator (Preview photos inside album) */}
+          {previewPhotos.length > 1 && (
+            <div
+              className="grid gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
+              style={{ gridTemplateColumns: `repeat(${previewPhotos.length}, minmax(0, 1fr))` }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              {previewPhotos.map((p, idx) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onMouseEnter={() => setPreviewIdx(idx)}
+                  onClick={() => onOpenAlbum(album)}
+                  aria-label={`معاينة الصورة ${idx + 1}`}
+                  className="h-1 cursor-pointer rounded-full transition-colors"
+                  style={{
+                    backgroundColor:
+                      idx === previewIdx ? '#ffffff' : 'rgba(255, 255, 255, 0.35)',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Editorial Card Footer */}
+      <div className={`flex flex-1 flex-col justify-between ${isDense ? 'p-3' : 'p-4'}`}>
+        <div>
+          <h3
+            onClick={() => onOpenAlbum(album)}
+            className={`cursor-pointer font-display font-bold leading-snug transition-colors hover:text-[var(--accent-text)] ${
+              isDense ? 'line-clamp-2 text-[14px]' : 'line-clamp-2 text-base'
+            }`}
+          >
+            {album.title}
+          </h3>
+
+          {!isDense && (
+            <p
+              className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              {album.description}
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3 space-y-2">
+          {/* Creator Row */}
+          <div className="flex items-center justify-between gap-2 text-xs">
+            <button
+              type="button"
+              onClick={() => onSelectCreator(album.creator.name)}
+              className="inline-flex min-w-0 cursor-pointer items-center gap-1 font-medium transition-colors hover:text-[var(--accent-text)]"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <span className="truncate">{album.creator.name}</span>
+              {album.creator.verified && (
+                <SealCheck
+                  size={14}
+                  weight="fill"
+                  className="shrink-0"
+                  style={{ color: 'var(--accent)' }}
+                  aria-label="مصور موثق"
+                />
+              )}
+            </button>
+
+            <span
+              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              {album.category}
+            </span>
+          </div>
+
+          {/* Top 2 Tags */}
+          <div className="flex flex-wrap gap-1">
+            {album.tags.slice(0, isDense ? 2 : 3).map((tag) => (
+              <button
+                key={tag}
+                type="button"
+                onClick={() => onSelectTag(tag)}
+                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--accent-text)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                #{tag}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+    </article>
+  );
+};
