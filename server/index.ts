@@ -8,6 +8,7 @@ import { closeDatabase, initDatabase, UPLOADS_DIR } from './db';
 import { getSiteSettings, initAdminDefaults, requireAdmin } from './auth';
 import { seedIfEmpty } from './seed';
 import { adminRouter } from './admin-routes';
+import { markStaleImportJobsOnStartup } from './image-importer';
 import {
   addAlbumComment,
   createAlbum,
@@ -36,6 +37,7 @@ import type { ReactionKey, SortMode } from '../src/types';
 initDatabase();
 initAdminDefaults();
 seedIfEmpty();
+markStaleImportJobsOnStartup();
 
 const app = express();
 const PORT = Number(process.env.PORT) || 4002;

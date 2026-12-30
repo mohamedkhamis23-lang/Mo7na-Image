@@ -1,0 +1,269 @@
+import { Router } from 'express';
+import { AuthedRequest } from './auth';
+import { db } from './db';
+import {
+  checkDuplicateImport,
+  deleteImportJob,
+  DuplicateImportError,
+  enqueueImportJob,
+  fetchRemoteImageBuffer,
+  getImportJob,
+  getImportSource,
+  IMPORT_SOURCES,
+  listImportJobs,
+  previewImageImport,
+} from './image-importer';
+
+export const importerRouter = Router();
+
+// GET /api/admin/import/sources — list supported import sources
+importerRouter.get('/sources', (_req, res) => {
+  res.json({
+    sources: IMPORT_SOURCES.map((s) => ({
+      id: s.id,
+      name: s.name,
+      referer: s.referer,
+      description: s.description,
+    })),
+  });
+});
+
+// POST /api/admin/import/preview — fetch & parse article metadata + images + flag duplicates
+importerRouter.post('/preview', async (req, res) => {
+  const source = typeof req.body?.source === 'string' ? req.body.source : 'fngml.com';
+  const url = typeof req.body?.url === 'string' ? req.body.url : '';
+  const html = typeof req.body?.html === 'string' ? req.body.html : undefined;
+
+  try {
+    const preview = await previewImageImport({ source, url, html });
+    res.json({ preview });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'تعذّر جلب بيانات المقال من الرابط.',
+    });
+  }
+});
+
+// POST /api/admin/import/check-duplicates — check batch URLs for duplicates
+importerRouter.post('/check-duplicates', (req, res) => {
+  const rawUrls: unknown[] = Array.isArray(req.body?.urls) ? req.body.urls : [];
+  const results = rawUrls
+    .map((u) => (typeof u === 'string' ? u.trim() : ''))
+    .filter(Boolean)
+    .slice(0, 100)
+    .map((url) => ({
+      url,
+      duplicate: checkDuplicateImport({ sourceUrl: url }),
+    }));
+
+  res.json({
+    total: results.length,
+    duplicateCount: results.filter((r) => r.duplicate.isDuplicate).length,
+    results,
+  });
+});
+
+// POST /api/admin/import/jobs — start single or batch import job(s)
+importerRouter.post('/jobs', (req: AuthedRequest, res) => {
+  const adminUsername = req.adminUser?.username || 'admin';
+
+  // Batch mode via `urls: string[]`
+  if (Array.isArray(req.body?.urls)) {
+    const source = typeof req.body?.source === 'string' ? req.body.source : 'fngml.com';
+    const skipDuplicates = req.body?.skipDuplicates !== false;
+    const defaultCategory =
+      typeof req.body?.defaultCategory === 'string' ? req.body.defaultCategory : '__auto__';
+    const mapCategoryToPeople = Boolean(req.body?.mapCategoryToPeople);
+    const useOriginalDate = req.body?.useOriginalDate !== false;
+    const featured = Boolean(req.body?.featured);
+
+    const urls = (req.body.urls as unknown[])
+      .map((u) => (typeof u === 'string' ? u.trim() : ''))
+      .filter(Boolean)
+      .slice(0, 50);
+
+    if (urls.length === 0) {
+      res.status(400).json({ error: 'الرجاء إدخال رابط واحد على الأقل للاستيراد.' });
+      return;
+    }
+
+    const queued: ReturnType<typeof enqueueImportJob>[] = [];
+    const skippedDuplicates: { url: string; duplicate: ReturnType<typeof checkDuplicateImport> }[] =
+      [];
+    const errors: { url: string; error: string }[] = [];
+
+    for (const url of urls) {
+      try {
+        const job = enqueueImportJob(
+          {
+            source,
+            url,
+            defaultCategory,
+            mapCategoryToPeople,
+            useOriginalDate,
+            featured,
+            allowDuplicate: !skipDuplicates,
+          },
+          adminUsername
+        );
+        queued.push(job);
+      } catch (err) {
+        if (err instanceof DuplicateImportError) {
+          skippedDuplicates.push({ url, duplicate: err.duplicate });
+        } else {
+          errors.push({ url, error: err instanceof Error ? err.message : 'خطأ غير متوقع' });
+        }
+      }
+    }
+
+    res.status(202).json({
+      queued,
+      skippedDuplicates,
+      errors,
+    });
+    return;
+  }
+
+  // Single import job
+  try {
+    const job = enqueueImportJob(
+      {
+        source: typeof req.body?.source === 'string' ? req.body.source : 'fngml.com',
+        url: typeof req.body?.url === 'string' ? req.body.url : '',
+        html: typeof req.body?.html === 'string' ? req.body.html : undefined,
+        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
+        description: typeof req.body?.description === 'string' ? req.body.description : undefined,
+        publishedAt: typeof req.body?.publishedAt === 'string' ? req.body.publishedAt : undefined,
+        useOriginalDate: req.body?.useOriginalDate !== false,
+        category: typeof req.body?.category === 'string' ? req.body.category : undefined,
+        defaultCategory:
+          typeof req.body?.defaultCategory === 'string' ? req.body.defaultCategory : undefined,
+        mapCategoryToPeople: Boolean(req.body?.mapCategoryToPeople),
+        people: Array.isArray(req.body?.people) ? req.body.people : undefined,
+        tags: Array.isArray(req.body?.tags) ? req.body.tags : undefined,
+        coverImageUrl:
+          typeof req.body?.coverImageUrl === 'string' ? req.body.coverImageUrl : undefined,
+        images: Array.isArray(req.body?.images) ? req.body.images : undefined,
+        featured: Boolean(req.body?.featured),
+        allowDuplicate: Boolean(req.body?.allowDuplicate),
+      },
+      adminUsername
+    );
+    res.status(202).json({ job });
+  } catch (err) {
+    if (err instanceof DuplicateImportError) {
+      res.status(409).json({
+        error: err.message,
+        code: 'DUPLICATE_IMPORT',
+        duplicate: err.duplicate,
+      });
+      return;
+    }
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'تعذّر بدء عملية الاستيراد.',
+    });
+  }
+});
+
+// GET /api/admin/import/jobs — list import jobs & history
+importerRouter.get('/jobs', (req, res) => {
+  const limit = Number(req.query.limit) || 50;
+  res.json({ jobs: listImportJobs(limit) });
+});
+
+// GET /api/admin/import/jobs/:id — get single job progress
+importerRouter.get('/jobs/:id', (req, res) => {
+  const job = getImportJob(req.params.id);
+  if (!job) {
+    res.status(404).json({ error: 'مهمة الاستيراد غير موجودة.' });
+    return;
+  }
+  res.json({ job });
+});
+
+// DELETE /api/admin/import/jobs/:id — delete finished/failed history log
+importerRouter.delete('/jobs/:id', (req, res) => {
+  try {
+    const deleted = deleteImportJob(req.params.id);
+    if (!deleted) {
+      res.status(404).json({ error: 'سجل الاستيراد غير موجود.' });
+      return;
+    }
+    res.json({ deleted: true, id: req.params.id });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'تعذّر حذف سجل الاستيراد.',
+    });
+  }
+});
+
+/**
+ * Admin-authenticated image preview proxy for hotlink-protected source images.
+ * Accepts Authorization Bearer header or `?token=...` query param (for <img> tags)
+ * and strictly restricts fetching to configured import source hosts.
+ */
+export const importerImageProxyRouter = Router();
+
+importerImageProxyRouter.get('/proxy-image', async (req, res) => {
+  const authHeader = req.headers.authorization || '';
+  const bearerToken = authHeader.startsWith('Bearer ') ? authHeader.slice(7).trim() : '';
+  const queryToken = typeof req.query.token === 'string' ? req.query.token.trim() : '';
+  const token = bearerToken || queryToken;
+
+  if (!token) {
+    res.status(401).end();
+    return;
+  }
+
+  const valid = db
+    .prepare(
+      `SELECT 1 as ok FROM admin_sessions WHERE token = ? AND expires_at > datetime('now')`
+    )
+    .get(token);
+  if (!valid) {
+    res.status(401).end();
+    return;
+  }
+
+  const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+  const sourceId = typeof req.query.source === 'string' ? req.query.source : 'fngml.com';
+
+  let parsed: URL;
+  try {
+    parsed = new URL(targetUrl);
+  } catch {
+    res.status(400).end();
+    return;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    res.status(400).end();
+    return;
+  }
+
+  let srcConfig;
+  try {
+    srcConfig = getImportSource(sourceId);
+  } catch {
+    res.status(400).end();
+    return;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  const allowed = srcConfig.hosts.some(
+    (h) => host === h.toLowerCase() || host.endsWith(`.${h.toLowerCase()}`)
+  );
+  if (!allowed) {
+    res.status(403).end();
+    return;
+  }
+
+  try {
+    const { buffer, info } = await fetchRemoteImageBuffer(targetUrl, srcConfig.referer);
+    res.setHeader('Content-Type', info.mime);
+    res.setHeader('Cache-Control', 'private, max-age=600');
+    res.send(buffer);
+  } catch {
+    res.status(502).end();
+  }
+});

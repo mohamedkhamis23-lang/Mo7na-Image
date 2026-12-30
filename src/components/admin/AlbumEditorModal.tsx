@@ -148,6 +148,21 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
             </h2>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
               {currentAlbum.slug} • {currentAlbum.photos.length} صورة
+              {currentAlbum.sourceUrl && (
+                <>
+                  {' • '}
+                  <a
+                    href={currentAlbum.sourceUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    dir="ltr"
+                    className="inline-block underline hover:opacity-80"
+                    style={{ color: 'var(--accent-text)' }}
+                  >
+                    {currentAlbum.sourceWebsite || 'المصدر الأصلي'}
+                  </a>
+                </>
+              )}
             </p>
           </div>
           <button

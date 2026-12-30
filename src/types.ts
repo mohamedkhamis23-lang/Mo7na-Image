@@ -24,6 +24,8 @@ export interface GalleryAlbum {
   publishedAt: string; // ISO date
   featured?: boolean;
   isUserCreated?: boolean;
+  sourceWebsite?: string;
+  sourceUrl?: string;
   photos: PhotoItem[];
 }
 

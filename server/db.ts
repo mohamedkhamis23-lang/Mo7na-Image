@@ -157,6 +157,33 @@ export function initDatabase(): void {
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS album_imports (
+      id TEXT PRIMARY KEY,
+      source_id TEXT NOT NULL,
+      source_url TEXT NOT NULL,
+      source_url_norm TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      title_norm TEXT NOT NULL DEFAULT '',
+      cover_image TEXT,
+      category TEXT NOT NULL DEFAULT '',
+      people_json TEXT NOT NULL DEFAULT '[]',
+      tags_json TEXT NOT NULL DEFAULT '[]',
+      total_images INTEGER NOT NULL DEFAULT 0,
+      downloaded_images INTEGER NOT NULL DEFAULT 0,
+      failed_images INTEGER NOT NULL DEFAULT 0,
+      album_id TEXT,
+      status TEXT NOT NULL DEFAULT 'queued',
+      stage TEXT NOT NULL DEFAULT 'queued',
+      progress INTEGER NOT NULL DEFAULT 0,
+      is_duplicate INTEGER NOT NULL DEFAULT 0,
+      duplicate_of_album_id TEXT,
+      error_message TEXT,
+      created_by TEXT,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE SET NULL
+    );
+
     CREATE INDEX IF NOT EXISTS idx_albums_category ON albums(category);
     CREATE INDEX IF NOT EXISTS idx_albums_creator ON albums(creator_name);
     CREATE INDEX IF NOT EXISTS idx_albums_published ON albums(published_at);
@@ -168,13 +195,22 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_album_comments_album ON album_comments(album_id, id DESC);
     CREATE INDEX IF NOT EXISTS idx_analytics_day_album ON analytics_events(day, album_id);
     CREATE INDEX IF NOT EXISTS idx_analytics_type_day ON analytics_events(event_type, day);
+    CREATE INDEX IF NOT EXISTS idx_album_imports_source_url_norm ON album_imports(source_url_norm);
+    CREATE INDEX IF NOT EXISTS idx_album_imports_created ON album_imports(created_at DESC);
   `);
 
-  // Non-destructive migration: add optional scheduled_at column for upcoming album drop countdowns
+  // Non-destructive migrations on albums table
   const albumCols = db.prepare('PRAGMA table_info(albums)').all() as unknown as { name: string }[];
   if (!albumCols.some((c) => c.name === 'scheduled_at')) {
     db.exec('ALTER TABLE albums ADD COLUMN scheduled_at TEXT');
   }
+  if (!albumCols.some((c) => c.name === 'source_website')) {
+    db.exec('ALTER TABLE albums ADD COLUMN source_website TEXT');
+  }
+  if (!albumCols.some((c) => c.name === 'source_url')) {
+    db.exec('ALTER TABLE albums ADD COLUMN source_url TEXT');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS idx_albums_source_url ON albums(source_url)');
 }
 
 export function logAdminAction(

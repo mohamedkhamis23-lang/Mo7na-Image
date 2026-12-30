@@ -88,6 +88,92 @@ export interface CreateAdminAlbumPayload {
   files: File[];
 }
 
+export interface ImportSourceOption {
+  id: string;
+  name: string;
+  referer: string;
+  description: string;
+}
+
+export interface ImportedArticleImage {
+  url: string;
+  fallbackUrl?: string;
+  alt?: string;
+  caption?: string;
+  width?: number;
+  height?: number;
+  isFullRes?: boolean;
+}
+
+export type ImportDuplicateReason = 'source_url' | 'title' | 'in_progress';
+
+export interface ImportDuplicateMatch {
+  albumId?: string;
+  jobId?: string;
+  slug?: string;
+  title: string;
+  coverImage?: string;
+  photoCount?: number;
+  sourceUrl?: string;
+  matchedBy: ImportDuplicateReason[];
+  createdAt: number;
+}
+
+export interface ImportDuplicateReport {
+  isDuplicate: boolean;
+  reasons: ImportDuplicateReason[];
+  matches: ImportDuplicateMatch[];
+}
+
+export interface ImportPreviewResult {
+  source: string;
+  sourceUrl: string;
+  postId?: string;
+  title: string;
+  description: string;
+  publishedAt: string;
+  ogImage: string;
+  categories: string[];
+  tags: string[];
+  images: ImportedArticleImage[];
+  suggestedCategory: string;
+  suggestedPeople: string[];
+  duplicate: ImportDuplicateReport;
+}
+
+export type ImportJobStage =
+  | 'queued'
+  | 'scraping'
+  | 'downloading'
+  | 'saving'
+  | 'completed'
+  | 'failed';
+
+export interface ImportJobRecord {
+  id: string;
+  sourceId: string;
+  sourceUrl: string;
+  title: string;
+  coverImage?: string;
+  category: string;
+  people: string[];
+  tags: string[];
+  totalImages: number;
+  downloadedImages: number;
+  failedImages: number;
+  albumId?: string;
+  albumSlug?: string;
+  status: 'queued' | 'running' | 'completed' | 'failed';
+  stage: ImportJobStage;
+  progress: number;
+  isDuplicate: boolean;
+  duplicateOfAlbumId?: string;
+  errorMessage?: string;
+  createdBy?: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
 export function getAdminToken(): string | null {
   try {
     return localStorage.getItem(ADMIN_TOKEN_KEY);
@@ -293,4 +379,84 @@ export const adminApi = {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
+
+  importer: {
+    sources: () => adminFetch<{ sources: ImportSourceOption[] }>('/api/admin/import/sources'),
+
+    preview: (payload: { source: string; url: string; html?: string }) =>
+      adminFetch<{ preview: ImportPreviewResult }>('/api/admin/import/preview', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    checkDuplicates: (urls: string[]) =>
+      adminFetch<{
+        total: number;
+        duplicateCount: number;
+        results: { url: string; duplicate: ImportDuplicateReport }[];
+      }>('/api/admin/import/check-duplicates', {
+        method: 'POST',
+        body: JSON.stringify({ urls }),
+      }),
+
+    startJob: (payload: {
+      source: string;
+      url: string;
+      html?: string;
+      title?: string;
+      description?: string;
+      publishedAt?: string;
+      useOriginalDate?: boolean;
+      category?: string;
+      defaultCategory?: string;
+      mapCategoryToPeople?: boolean;
+      people?: string[];
+      tags?: string[];
+      coverImageUrl?: string;
+      images?: ImportedArticleImage[];
+      featured?: boolean;
+      allowDuplicate?: boolean;
+    }) =>
+      adminFetch<{ job: ImportJobRecord }>('/api/admin/import/jobs', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    startBatchJobs: (payload: {
+      source: string;
+      urls: string[];
+      skipDuplicates?: boolean;
+      defaultCategory?: string;
+      mapCategoryToPeople?: boolean;
+      useOriginalDate?: boolean;
+      featured?: boolean;
+    }) =>
+      adminFetch<{
+        queued: ImportJobRecord[];
+        skippedDuplicates: { url: string; duplicate: ImportDuplicateReport }[];
+        errors: { url: string; error: string }[];
+      }>('/api/admin/import/jobs', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
+    listJobs: (limit = 50) =>
+      adminFetch<{ jobs: ImportJobRecord[] }>(`/api/admin/import/jobs?limit=${limit}`),
+
+    deleteJob: (id: string) =>
+      adminFetch<{ deleted: boolean; id: string }>(
+        `/api/admin/import/jobs/${encodeURIComponent(id)}`,
+        { method: 'DELETE' }
+      ),
+
+    proxyImageUrl: (imageUrl: string, source = 'fngml.com') => {
+      const token = getAdminToken() || '';
+      const qs = new URLSearchParams({
+        url: imageUrl,
+        source,
+        token,
+      });
+      return withBase(`/api/admin/import/proxy-image?${qs.toString()}`);
+    },
+  },
 };

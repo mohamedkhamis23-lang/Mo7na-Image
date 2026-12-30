@@ -32,6 +32,7 @@ import {
   updateAlbum,
   updatePerson,
 } from './repository';
+import { importerImageProxyRouter, importerRouter } from './importer-routes';
 import type { SortMode } from '../src/types';
 
 export const adminRouter = Router();
@@ -139,8 +140,14 @@ adminRouter.post('/change-password', requireAdmin, (req: AuthedRequest, res) => 
   res.json({ ok: true });
 });
 
+// Image preview proxy (handles its own Bearer or query-token session validation for <img> tags)
+adminRouter.use('/import', importerImageProxyRouter);
+
 // Protect all subsequent admin routes
 adminRouter.use(requireAdmin);
+
+// ===== Image Article Importer (fngml.com) =====
+adminRouter.use('/import', importerRouter);
 
 // ===== 1. Overview & Diagnostics =====
 adminRouter.get('/overview', (_req, res) => {

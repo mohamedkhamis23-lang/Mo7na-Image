@@ -30,6 +30,8 @@ interface AlbumRow {
   published_at: string;
   featured: number;
   is_user_created: number;
+  source_website?: string | null;
+  source_url?: string | null;
 }
 
 interface PhotoRow {
@@ -149,6 +151,8 @@ function hydrateAlbums(rows: AlbumRow[]): GalleryAlbum[] {
     publishedAt: r.published_at,
     featured: Boolean(r.featured),
     isUserCreated: Boolean(r.is_user_created),
+    sourceWebsite: r.source_website || undefined,
+    sourceUrl: r.source_url || undefined,
     photos: photosByAlbum.get(r.id) ?? [],
   }));
 }
@@ -275,11 +279,16 @@ export interface CreateAlbumInput {
   people: string[];
   tags: string[];
   featured?: boolean;
+  publishedAt?: string;
+  coverImage?: string;
+  sourceWebsite?: string;
+  sourceUrl?: string;
   photos: {
     src: string;
     caption: string;
     width?: number;
     height?: number;
+    aspectRatio?: 'portrait' | 'landscape' | 'square';
     location?: string;
   }[];
 }
@@ -287,10 +296,14 @@ export interface CreateAlbumInput {
 export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
   const now = Date.now();
   const id = `alb-${now}-${Math.random().toString(36).slice(2, 6)}`;
-  const slug = `album-${now}`;
-  const publishedAt = new Date().toISOString().slice(0, 10);
+  const slug = `album-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const publishedAt =
+    input.publishedAt && /^\d{4}-\d{2}-\d{2}$/.test(input.publishedAt.trim())
+      ? input.publishedAt.trim()
+      : new Date().toISOString().slice(0, 10);
 
-  const coverImage = input.photos[0].src;
+  const coverImage =
+    input.coverImage && input.coverImage.trim() ? input.coverImage.trim() : input.photos[0].src;
   const cleanTags = Array.from(
     new Set(input.tags.map((t) => t.trim().replace(/^#+/, '')).filter(Boolean))
   );
@@ -301,8 +314,9 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
       `INSERT INTO albums (
         id, slug, title, description, cover_image, category,
         creator_name, creator_handle, creator_verified,
-        views, likes, rating, published_at, featured, is_user_created
-      ) VALUES (?, ?, ?, ?, ?, ?, '', '', 0, 0, 0, 100, ?, ?, 1)`
+        views, likes, rating, published_at, featured, is_user_created,
+        source_website, source_url
+      ) VALUES (?, ?, ?, ?, ?, ?, '', '', 0, 0, 0, 100, ?, ?, 1, ?, ?)`
     ).run(
       id,
       slug,
@@ -311,7 +325,9 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
       coverImage,
       input.category,
       publishedAt,
-      input.featured ? 1 : 0
+      input.featured ? 1 : 0,
+      input.sourceWebsite?.trim() || null,
+      input.sourceUrl?.trim() || null
     );
 
     // Ensure category exists in categories table
@@ -326,14 +342,25 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
     );
 
     input.photos.forEach((photo, idx) => {
+      const w = photo.width ?? 1600;
+      const h = photo.height ?? 2000;
+      const ratio =
+        photo.aspectRatio ??
+        (w > 0 && h > 0
+          ? Math.abs(w - h) / Math.max(w, h) <= 0.08
+            ? 'square'
+            : w > h
+              ? 'landscape'
+              : 'portrait'
+          : 'portrait');
       insertPhoto.run(
         `${id}-p${idx + 1}`,
         id,
         photo.src,
         photo.caption || `${input.title.trim()} — ${idx + 1}`,
-        photo.width ?? 1600,
-        photo.height ?? 2000,
-        'portrait',
+        w,
+        h,
+        ratio,
         null,
         photo.location ?? null,
         idx

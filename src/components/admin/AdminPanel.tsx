@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ChartBar,
+  CloudArrowDown,
   Copy,
   Database,
   Eye,
@@ -41,8 +42,18 @@ import { GalleryAlbum, PersonSummary } from '../../types';
 import { formatCompactNumber } from '../../utils/format';
 import { resolveAssetUrl } from '../../utils/paths';
 import { AlbumEditorModal } from './AlbumEditorModal';
+import { AdminImportTab } from './AdminImportTab';
+import { fetchAlbumBySlug } from '../../services/api';
 
-type AdminTab = 'overview' | 'albums' | 'people' | 'categories' | 'tags' | 'media' | 'settings';
+type AdminTab =
+  | 'overview'
+  | 'albums'
+  | 'import'
+  | 'people'
+  | 'categories'
+  | 'tags'
+  | 'media'
+  | 'settings';
 
 interface AdminPanelProps {
   onExit: () => void;
@@ -542,6 +553,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       label: 'الألبومات',
       icon: <Images size={17} weight="duotone" />,
       count: overview?.totals.totalAlbums,
+    },
+    {
+      id: 'import',
+      label: 'استيراد من مقال',
+      icon: <CloudArrowDown size={17} weight="duotone" />,
     },
     {
       id: 'people',
@@ -1591,6 +1607,32 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           )}
         </div>
+      )}
+
+      {/* ===== TAB: IMAGE ARTICLE IMPORTER ===== */}
+      {activeTab === 'import' && (
+        <AdminImportTab
+          categories={categories}
+          availablePeople={people}
+          onOpenAlbumBySlug={async (slug) => {
+            const local = albums.find((a) => a.slug === slug);
+            if (local) {
+              onOpenAlbumView(local);
+              return;
+            }
+            try {
+              const res = await fetchAlbumBySlug(slug);
+              if (res.album) onOpenAlbumView(res.album);
+            } catch {
+              onNotify('تعذّر فتح الألبوم المطلوب');
+            }
+          }}
+          onDataChanged={async () => {
+            await loadDashboard();
+            onDataChanged();
+          }}
+          onNotify={onNotify}
+        />
       )}
 
       {/* ===== TAB 7: SETTINGS & SECURITY ===== */}
