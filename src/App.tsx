@@ -5,17 +5,18 @@ import {
   Sparkle,
   MagnifyingGlass,
   ArrowCounterClockwise,
+  Plus,
 } from '@phosphor-icons/react';
-import { ActiveTab, GalleryAlbum, SortMode, ViewMode } from './types';
-import { CATEGORIES as DEFAULT_CATEGORIES, INITIAL_ALBUMS, extractPopularTags } from './data/galleries';
+import { ActiveTab, GalleryAlbum, PersonSummary, SortMode, ViewMode } from './types';
+import { CATEGORIES as DEFAULT_CATEGORIES, extractPopularTags } from './data/galleries';
 import {
-  deleteAlbumById,
   fetchAlbumBySlug,
   fetchAlbums,
+  fetchPeople,
   fetchPublicSettings,
   toggleAlbumLike,
 } from './services/api';
-import { getAdminToken, type SiteSettings } from './services/adminApi';
+import { adminApi, getAdminToken, type SiteSettings } from './services/adminApi';
 import { stripBase, withBase } from './utils/paths';
 import { Navbar } from './components/Navbar';
 import { FilterBar } from './components/FilterBar';
@@ -23,7 +24,7 @@ import { AlbumCard } from './components/AlbumCard';
 import { AlbumDetailView } from './components/AlbumDetailView';
 import { Lightbox } from './components/Lightbox';
 import { CategoriesView } from './components/CategoriesView';
-import { CreatorsView } from './components/CreatorsView';
+import { PeopleView } from './components/PeopleView';
 import { UploadAlbumModal } from './components/UploadAlbumModal';
 import { Footer } from './components/Footer';
 
@@ -47,8 +48,8 @@ function loadSet(key: string): Set<string> {
 }
 
 function isAdminLocation(): boolean {
-  const path = stripBase(window.location.pathname).replace(/\/+$/, '');
-  return path === '/admin' || window.location.hash === '#admin';
+  const rel = stripBase(window.location.pathname).replace(/\/+$/, '');
+  return rel === '/admin' || window.location.hash === '#admin';
 }
 
 function getSlugFromLocation(): string | null {
@@ -60,7 +61,8 @@ function getSlugFromLocation(): string | null {
 }
 
 export default function App() {
-  const [albums, setAlbums] = useState<GalleryAlbum[]>(INITIAL_ALBUMS);
+  const [albums, setAlbums] = useState<GalleryAlbum[]>([]);
+  const [people, setPeople] = useState<PersonSummary[]>([]);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
     siteName: 'مَعرِض',
@@ -68,7 +70,7 @@ export default function App() {
     siteDescription:
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
     albumsPerPage: 15,
-    allowPublicUploads: true,
+    allowPublicUploads: false,
   });
   const [loadingAlbums, setLoadingAlbums] = useState<boolean>(true);
   const [apiConnected, setApiConnected] = useState<boolean>(false);
@@ -95,7 +97,7 @@ export default function App() {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
   const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [selectedCreator, setSelectedCreator] = useState<string | null>(null);
+  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<SortMode>('popular');
   const [viewMode, setViewMode] = useState<ViewMode>('grid-dense');
   const [visibleLimit, setVisibleLimit] = useState(15);
@@ -118,11 +120,21 @@ export default function App() {
   const [uploadOpen, setUploadOpen] = useState(false);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
+  // Verify admin token on initial load so non-admins never see upload controls
+  useEffect(() => {
+    if (!getAdminToken()) return;
+    adminApi
+      .me()
+      .then(() => setIsAdminLoggedIn(true))
+      .catch(() => setIsAdminLoggedIn(false));
+  }, []);
+
   const refreshSiteData = useCallback(async () => {
     try {
-      const [albumsData, settingsData] = await Promise.all([
+      const [albumsData, settingsData, peopleData] = await Promise.all([
         fetchAlbums(),
         fetchPublicSettings(),
+        fetchPeople(),
       ]);
       if (Array.isArray(albumsData.albums)) {
         setAlbums(albumsData.albums);
@@ -135,6 +147,9 @@ export default function App() {
       if (Array.isArray(settingsData.categories) && settingsData.categories.length > 0) {
         setCategories(settingsData.categories);
       }
+      if (Array.isArray(peopleData.people)) {
+        setPeople(peopleData.people);
+      }
     } catch {
       setApiConnected(false);
     } finally {
@@ -146,7 +161,6 @@ export default function App() {
     refreshSiteData();
   }, [refreshSiteData]);
 
-  // Keep document title synced with site settings
   useEffect(() => {
     document.title =
       activeTab === 'admin'
@@ -173,7 +187,6 @@ export default function App() {
     };
   }, [selectedAlbumSlug, apiConnected]);
 
-  // Sync theme class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (darkMode) root.classList.add('dark');
@@ -181,11 +194,10 @@ export default function App() {
     try {
       localStorage.setItem(STORAGE_THEME_KEY, darkMode ? 'dark' : 'light');
     } catch {
-      // ignore storage errors
+      // ignore
     }
   }, [darkMode]);
 
-  // Persist favorites & likes
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_FAV_ALBUMS_KEY, JSON.stringify([...favoriteAlbumIds]));
@@ -210,7 +222,6 @@ export default function App() {
     }
   }, [likedAlbumIds]);
 
-  // Browser back/forward support for /admin, /, and #album/<slug>
   useEffect(() => {
     const syncFromLocation = () => {
       if (isAdminLocation()) {
@@ -253,18 +264,18 @@ export default function App() {
     setSelectedAlbumSlug(null);
     setLightboxState(null);
     setActiveTab('admin');
-    const target = withBase('/admin');
-    if (window.location.pathname !== target) {
-      window.history.pushState(null, '', target);
+    const adminPath = withBase('/admin');
+    if (window.location.pathname !== adminPath) {
+      window.history.pushState(null, '', adminPath);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const exitAdmin = () => {
     setActiveTab('discover');
-    const home = withBase('/');
-    if (window.location.pathname !== home || window.location.hash === '#admin') {
-      window.history.pushState(null, '', home);
+    const homePath = withBase('/');
+    if (window.location.pathname !== homePath || window.location.hash === '#admin') {
+      window.history.pushState(null, '', homePath);
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -273,16 +284,16 @@ export default function App() {
     setActiveTab('discover');
     setSelectedAlbumSlug(album.slug);
     setLightboxState(null);
-    window.history.pushState(null, '', withBase(`/#album/${encodeURIComponent(album.slug)}`));
+    window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(album.slug)}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const closeAlbum = () => {
     setSelectedAlbumSlug(null);
     setLightboxState(null);
-    const home = withBase('/');
-    if (window.location.pathname !== home || window.location.hash) {
-      window.history.pushState(null, '', home);
+    const homePath = withBase('/');
+    if (window.location.pathname !== homePath || window.location.hash) {
+      window.history.pushState(null, '', homePath);
     }
   };
 
@@ -292,7 +303,7 @@ export default function App() {
     setSearchQuery('');
     setSelectedCategory(null);
     setSelectedTag(null);
-    setSelectedCreator(null);
+    setSelectedPerson(null);
     setSortMode('popular');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -349,7 +360,7 @@ export default function App() {
 
   const handleDeleteAlbum = async (albumId: string) => {
     try {
-      await deleteAlbumById(albumId);
+      await adminApi.deleteAlbum(albumId);
       setAlbums((prev) => prev.filter((a) => a.id !== albumId));
       setFavoriteAlbumIds((prev) => {
         const next = new Set(prev);
@@ -357,6 +368,7 @@ export default function App() {
         return next;
       });
       closeAlbum();
+      refreshSiteData();
       showToast('تم حذف الألبوم بنجاح');
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'تعذر حذف الألبوم');
@@ -391,9 +403,9 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectCreator = (creatorName: string) => {
+  const handleSelectPerson = (personName: string) => {
     closeAlbum();
-    setSelectedCreator(creatorName);
+    setSelectedPerson(personName);
     setActiveTab('discover');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -402,13 +414,13 @@ export default function App() {
     setAlbums((prev) => [newAlbum, ...prev]);
     setUploadOpen(false);
     setSortMode('newest');
+    refreshSiteData();
     showToast(`تم رفع ونشر ألبوم «${newAlbum.title}» بنجاح`);
     if (activeTab !== 'admin') {
       openAlbum(newAlbum);
     }
   };
 
-  // Filtered & sorted albums for Discover / Favorites
   const filteredAlbums = useMemo(() => {
     let list = albums;
 
@@ -424,8 +436,8 @@ export default function App() {
       list = list.filter((a) => a.tags.includes(selectedTag));
     }
 
-    if (selectedCreator) {
-      list = list.filter((a) => a.creator.name === selectedCreator);
+    if (selectedPerson) {
+      list = list.filter((a) => a.people.includes(selectedPerson));
     }
 
     const q = searchQuery.trim().toLowerCase();
@@ -435,7 +447,7 @@ export default function App() {
           a.title.toLowerCase().includes(q) ||
           a.description.toLowerCase().includes(q) ||
           a.category.toLowerCase().includes(q) ||
-          a.creator.name.toLowerCase().includes(q) ||
+          a.people.some((p) => p.toLowerCase().includes(q)) ||
           a.tags.some((t) => t.toLowerCase().includes(q))
       );
     }
@@ -463,7 +475,7 @@ export default function App() {
     favoriteAlbumIds,
     selectedCategory,
     selectedTag,
-    selectedCreator,
+    selectedPerson,
     searchQuery,
     sortMode,
   ]);
@@ -475,6 +487,9 @@ export default function App() {
       .map((a) => {
         let score = 0;
         if (a.category === selectedAlbum.category) score += 3;
+        for (const p of a.people) {
+          if (selectedAlbum.people.includes(p)) score += 4;
+        }
         for (const t of a.tags) {
           if (selectedAlbum.tags.includes(t)) score += 2;
         }
@@ -498,7 +513,6 @@ export default function App() {
       <Navbar
         siteName={siteSettings.siteName}
         siteTagline={siteSettings.siteTagline}
-        allowPublicUploads={siteSettings.allowPublicUploads}
         isAdminLoggedIn={isAdminLoggedIn}
         activeTab={activeTab}
         onTabChange={(tab) => {
@@ -546,6 +560,7 @@ export default function App() {
           <AlbumDetailView
             album={selectedAlbum}
             relatedAlbums={relatedAlbums}
+            isAdminLoggedIn={isAdminLoggedIn}
             isFavorite={favoriteAlbumIds.has(selectedAlbum.id)}
             isLiked={likedAlbumIds.has(selectedAlbum.id)}
             favoritePhotoIds={favoritePhotoIds}
@@ -558,7 +573,7 @@ export default function App() {
             onSelectAlbum={openAlbum}
             onSelectCategory={(cat) => handleSelectCategory(cat)}
             onSelectTag={(tag) => handleSelectTag(tag)}
-            onSelectCreator={handleSelectCreator}
+            onSelectPerson={handleSelectPerson}
             favoriteAlbumIds={favoriteAlbumIds}
             onShowToast={showToast}
           />
@@ -568,8 +583,8 @@ export default function App() {
             categories={categories}
             onSelectCategory={(cat) => handleSelectCategory(cat)}
           />
-        ) : activeTab === 'creators' ? (
-          <CreatorsView albums={albums} onSelectCreator={handleSelectCreator} />
+        ) : activeTab === 'people' ? (
+          <PeopleView people={people} onSelectPerson={handleSelectPerson} />
         ) : (
           <div className="space-y-5 pb-16">
             {/* Compact Editorial Masthead */}
@@ -577,7 +592,7 @@ export default function App() {
               !searchQuery.trim() &&
               !selectedCategory &&
               !selectedTag &&
-              !selectedCreator && (
+              !selectedPerson && (
                 <section
                   className="relative overflow-hidden rounded-3xl border px-5 py-6 sm:px-8 sm:py-7"
                   style={{
@@ -587,7 +602,7 @@ export default function App() {
                   }}
                 >
                   <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-                    <div className="space-y-1.5 max-w-2xl">
+                    <div className="max-w-2xl space-y-1.5">
                       <div
                         className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
                         style={{
@@ -596,10 +611,10 @@ export default function App() {
                         }}
                       >
                         <Sparkle size={14} weight="fill" aria-hidden="true" />
-                        <span>ألبومات مختارة يومياً بجودة فائقة</span>
+                        <span>ألبومات مختارة بجودة فائقة</span>
                       </div>
                       <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
-                        اكتشف أجمل ألبومات الصور العربية والمجموعات البصرية
+                        {siteSettings.siteName} — {siteSettings.siteTagline}
                       </h1>
                       <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
                         {siteSettings.siteDescription}
@@ -636,7 +651,7 @@ export default function App() {
                           {totalPhotosCount}
                         </p>
                         <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          صورة عالية الدقة
+                          صورة
                         </p>
                       </div>
                       <div
@@ -647,10 +662,10 @@ export default function App() {
                         }}
                       >
                         <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                          {categories.length}
+                          {people.length}
                         </p>
                         <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          تصنيفات رئيسية
+                          شخصية وموديل
                         </p>
                       </div>
                     </div>
@@ -686,8 +701,8 @@ export default function App() {
                 popularTags={popularTags}
                 selectedTag={selectedTag}
                 onSelectTag={setSelectedTag}
-                selectedCreator={selectedCreator}
-                onClearCreator={() => setSelectedCreator(null)}
+                selectedPerson={selectedPerson}
+                onClearPerson={() => setSelectedPerson(null)}
                 searchQuery={searchQuery}
                 onClearSearch={() => setSearchQuery('')}
                 totalCount={filteredAlbums.length}
@@ -695,7 +710,7 @@ export default function App() {
             )}
 
             {/* Album Directory Grid */}
-            {loadingAlbums && albums.length === 0 ? (
+            {loadingAlbums ? (
               <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 xl:grid-cols-5">
                 {Array.from({ length: 10 }).map((_, i) => (
                   <div
@@ -724,7 +739,7 @@ export default function App() {
                       onToggleFavorite={toggleFavoriteAlbum}
                       onOpenAlbum={openAlbum}
                       onSelectTag={(tag) => setSelectedTag(tag)}
-                      onSelectCreator={(name) => setSelectedCreator(name)}
+                      onSelectPerson={(name) => setSelectedPerson(name)}
                     />
                   ))}
                 </section>
@@ -763,6 +778,8 @@ export default function App() {
                 >
                   {activeTab === 'favorites' ? (
                     <Heart size={28} weight="duotone" />
+                  ) : albums.length === 0 ? (
+                    <Images size={28} weight="duotone" />
                   ) : (
                     <MagnifyingGlass size={28} weight="duotone" />
                   )}
@@ -770,22 +787,38 @@ export default function App() {
                 <h2 className="font-display text-lg font-extrabold">
                   {activeTab === 'favorites'
                     ? 'لم تقم بحفظ أي ألبومات بعد'
-                    : 'لم نجد ألبومات مطابقة لخيارات البحث'}
+                    : albums.length === 0
+                      ? 'المعرض جاهز لاستقبال أول ألبوم'
+                      : 'لم نجد ألبومات مطابقة لخيارات البحث'}
                 </h2>
                 <p className="mt-1.5 max-w-md text-sm" style={{ color: 'var(--text-secondary)' }}>
                   {activeTab === 'favorites'
                     ? 'اضغط على أيقونة القلب في أي ألبوم لحفظه والرجوع إليه بسهولة من هنا.'
-                    : 'جرب إزالة أحد الوسوم أو تعديل كلمة البحث لاستعراض كافة الألبومات المتاحة.'}
+                    : albums.length === 0
+                      ? 'لم يتم نشر أي ألبومات بعد. يمكن للإدارة رفع وإضافة الألبومات من لوحة الإدارة.'
+                      : 'جرب إزالة أحد الوسوم أو تعديل كلمة البحث لاستعراض كافة الألبومات المتاحة.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={resetHome}
-                  className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  <ArrowCounterClockwise size={16} weight="bold" />
-                  <span>العودة إلى كل الألبومات</span>
-                </button>
+                {albums.length === 0 && isAdminLoggedIn ? (
+                  <button
+                    type="button"
+                    onClick={() => setUploadOpen(true)}
+                    className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <Plus size={16} weight="bold" />
+                    <span>إضافة أول ألبوم الآن</span>
+                  </button>
+                ) : albums.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={resetHome}
+                    className="mt-5 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <ArrowCounterClockwise size={16} weight="bold" />
+                    <span>العودة إلى كل الألبومات</span>
+                  </button>
+                ) : null}
               </div>
             )}
           </div>
@@ -816,10 +849,11 @@ export default function App() {
         />
       )}
 
-      {/* Create / Upload Album Modal */}
-      {uploadOpen && (
+      {/* Admin-Only Create / Upload Album Modal */}
+      {uploadOpen && isAdminLoggedIn && (
         <UploadAlbumModal
           categories={categories}
+          existingPeople={people.map((p) => p.name)}
           onClose={() => setUploadOpen(false)}
           onCreateAlbum={handleCreateAlbum}
         />

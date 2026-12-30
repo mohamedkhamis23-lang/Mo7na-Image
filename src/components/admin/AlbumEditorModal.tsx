@@ -15,6 +15,7 @@ import { resolveAssetUrl } from '../../utils/paths';
 interface AlbumEditorModalProps {
   album: GalleryAlbum;
   categories: string[];
+  existingPeople?: string[];
   onClose: () => void;
   onSaved: (updated: GalleryAlbum) => void;
   onNotify: (msg: string) => void;
@@ -23,6 +24,7 @@ interface AlbumEditorModalProps {
 export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   album,
   categories,
+  existingPeople = [],
   onClose,
   onSaved,
   onNotify,
@@ -31,8 +33,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   const [title, setTitle] = useState(album.title);
   const [description, setDescription] = useState(album.description);
   const [category, setCategory] = useState(album.category);
-  const [creatorName, setCreatorName] = useState(album.creator.name);
-  const [creatorVerified, setCreatorVerified] = useState(Boolean(album.creator.verified));
+  const [peopleText, setPeopleText] = useState(album.people.join('، '));
   const [featured, setFeatured] = useState(Boolean(album.featured));
   const [rating, setRating] = useState(album.rating);
   const [tagsText, setTagsText] = useState(album.tags.join('، '));
@@ -42,6 +43,18 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [error, setError] = useState('');
   const addPhotosInputRef = useRef<HTMLInputElement>(null);
+
+  const toggleSuggestedPerson = (name: string) => {
+    const list = peopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (list.includes(name)) {
+      setPeopleText(list.filter((n) => n !== name).join('، '));
+    } else {
+      setPeopleText([...list, name].join('، '));
+    }
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,8 +69,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
         title: title.trim(),
         description: description.trim(),
         category,
-        creatorName: creatorName.trim(),
-        creatorVerified,
+        people: peopleText,
         featured,
         rating,
         coverImage,
@@ -103,6 +115,13 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
     }
   };
 
+  const selectedPeopleSet = new Set(
+    peopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm"
@@ -119,7 +138,10 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
         }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="mb-5 flex items-center justify-between border-b pb-4" style={{ borderColor: 'var(--border-subtle)' }}>
+        <div
+          className="mb-5 flex items-center justify-between border-b pb-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
           <div>
             <h2 id="edit-album-title" className="font-display text-xl font-extrabold">
               تعديل الألبوم وإدارة الصور
@@ -189,14 +211,15 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
             </div>
 
             <div>
-              <label htmlFor="ed-creator" className="mb-1 block text-xs font-bold">
-                اسم المصور
+              <label htmlFor="ed-people" className="mb-1 block text-xs font-bold">
+                الشخصيات / الموديلز (مفصولة بفاصلة)
               </label>
               <input
-                id="ed-creator"
+                id="ed-people"
                 type="text"
-                value={creatorName}
-                onChange={(e) => setCreatorName(e.target.value)}
+                value={peopleText}
+                onChange={(e) => setPeopleText(e.target.value)}
+                placeholder="مثال: اسم ١، اسم ٢"
                 className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -204,6 +227,29 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
                 }}
               />
             </div>
+
+            {existingPeople.length > 0 && (
+              <div className="sm:col-span-2 flex flex-wrap gap-1.5">
+                {existingPeople.slice(0, 14).map((name) => {
+                  const active = selectedPeopleSet.has(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => toggleSuggestedPerson(name)}
+                      className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                        color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="sm:col-span-2">
               <label htmlFor="ed-desc" className="mb-1 block text-xs font-bold">
@@ -259,7 +305,6 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
             </div>
           </div>
 
-          {/* Toggles */}
           <div className="flex flex-wrap items-center gap-5 pt-1">
             <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
               <input
@@ -270,16 +315,6 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
               />
               <Star size={16} weight="fill" className="text-amber-500" />
               <span>ألبوم مميز (يظهر في الرائج)</span>
-            </label>
-
-            <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-semibold">
-              <input
-                type="checkbox"
-                checked={creatorVerified}
-                onChange={(e) => setCreatorVerified(e.target.checked)}
-                className="h-4 w-4 accent-[var(--accent)]"
-              />
-              <span>شارة مصور موثق</span>
             </label>
           </div>
 
@@ -295,7 +330,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
               <div>
                 <h3 className="text-sm font-extrabold">صور الألبوم ({currentAlbum.photos.length})</h3>
                 <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  اضغط «غلاف» لتعيين أي صورة كغلاف رئيسي للألبوم، أو أضف صوراً جديدة
+                  اضغط «تعيين غلاف» لاختيار الغلاف الرئيسي، أو أضف صوراً جديدة
                 </p>
               </div>
               <button
@@ -335,7 +370,11 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
                       isCover ? 'border-[var(--accent)]' : 'border-transparent'
                     }`}
                   >
-                    <img src={resolveAssetUrl(photo.src)} alt={photo.caption} className="h-full w-full object-cover" />
+                    <img
+                      src={resolveAssetUrl(photo.src)}
+                      alt={photo.caption}
+                      className="h-full w-full object-cover"
+                    />
                     <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
                       <button
                         type="button"

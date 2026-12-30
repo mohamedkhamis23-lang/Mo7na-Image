@@ -19,7 +19,6 @@ import { resolveAssetUrl } from '../utils/paths';
 interface NavbarProps {
   siteName?: string;
   siteTagline?: string;
-  allowPublicUploads?: boolean;
   isAdminLoggedIn?: boolean;
   activeTab: ActiveTab;
   onTabChange: (tab: ActiveTab) => void;
@@ -40,7 +39,6 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   siteName = 'مَعرِض',
   siteTagline = 'ألبومات وصور عربية عالية الدقة',
-  allowPublicUploads = true,
   isAdminLoggedIn = false,
   activeTab,
   onTabChange,
@@ -61,7 +59,6 @@ export const Navbar: React.FC<NavbarProps> = ({
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
-  // Press "/" to focus search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -77,7 +74,6 @@ export const Navbar: React.FC<NavbarProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Close search dropdown when clicking outside
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
       if (dropdownRef.current && !dropdownRef.current.contains(e.target as Node)) {
@@ -90,20 +86,22 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const suggestions = searchQuery.trim()
     ? albums
-        .filter(
-          (a) =>
-            a.title.includes(searchQuery.trim()) ||
-            a.category.includes(searchQuery.trim()) ||
-            a.tags.some((t) => t.includes(searchQuery.trim())) ||
-            a.creator.name.includes(searchQuery.trim())
-        )
+        .filter((a) => {
+          const q = searchQuery.trim().toLowerCase();
+          return (
+            a.title.toLowerCase().includes(q) ||
+            a.category.toLowerCase().includes(q) ||
+            a.tags.some((t) => t.toLowerCase().includes(q)) ||
+            a.people.some((p) => p.toLowerCase().includes(q))
+          );
+        })
         .slice(0, 5)
     : [];
 
   const navItems: { id: ActiveTab; label: string; icon: React.ReactNode; badge?: number }[] = [
     { id: 'discover', label: 'استكشاف', icon: <Compass size={18} weight="duotone" /> },
     { id: 'categories', label: 'التصنيفات', icon: <SquaresFour size={18} weight="duotone" /> },
-    { id: 'creators', label: 'المصورون', icon: <Users size={18} weight="duotone" /> },
+    { id: 'people', label: 'الشخصيات', icon: <Users size={18} weight="duotone" /> },
     {
       id: 'favorites',
       label: 'المفضلة',
@@ -128,7 +126,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             onClick={onResetHome}
             className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ outlineColor: 'var(--accent)' }}
-            aria-label="مَعرِض - الصفحة الرئيسية"
+            aria-label={`${siteName} - الصفحة الرئيسية`}
           >
             <div
               className="flex h-10 w-10 items-center justify-center rounded-xl text-white shadow-sm transition-transform duration-200 group-hover:scale-105"
@@ -182,7 +180,7 @@ export const Navbar: React.FC<NavbarProps> = ({
           {/* Search Bar */}
           <div ref={dropdownRef} className="relative flex-1 max-w-xl">
             <label htmlFor="global-gallery-search" className="sr-only">
-              ابحث عن ألبومات أو صور أو وسوم أو مصورين
+              ابحث في الألبومات، الوسوم، التصنيفات، أو الشخصيات
             </label>
             <div
               className="flex items-center rounded-xl border px-3 transition-all duration-150"
@@ -208,7 +206,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                   onSearchChange(e.target.value);
                   if (activeTab !== 'discover') onTabChange('discover');
                 }}
-                placeholder="ابحث في الألبومات، الوسوم، المدن، أو المصورين..."
+                placeholder="ابحث في الألبومات، الوسوم، التصنيفات، أو الشخصيات..."
                 className="h-10 w-full bg-transparent px-2.5 text-sm outline-none placeholder:text-[var(--text-muted)]"
                 style={{ color: 'var(--text-primary)' }}
               />
@@ -236,7 +234,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             </div>
 
             {/* Instant Search Suggestions Dropdown */}
-            {searchFocused && (
+            {searchFocused && (searchQuery.trim() || popularTags.length > 0) && (
               <div
                 className="absolute inset-x-0 top-full mt-2 overflow-hidden rounded-2xl border p-3 shadow-xl"
                 style={{
@@ -271,17 +269,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-semibold">{album.title}</p>
                             <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
-                              {album.category} • {album.photos.length} صورة • {album.creator.name}
+                              {album.category} • {album.photos.length} صورة
+                              {album.people.length > 0 ? ` • ${album.people.join('، ')}` : ''}
                             </p>
                           </div>
                         </button>
                       ))}
                     </div>
                   ) : (
-                    <p
-                      className="py-4 text-center text-sm"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
+                    <p className="py-4 text-center text-sm" style={{ color: 'var(--text-muted)' }}>
                       لا توجد ألبومات مطابقة لـ «{searchQuery}»
                     </p>
                   )
@@ -327,9 +323,9 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </div>
 
-          {/* Right/End Utility Controls */}
+          {/* Right/End Utility Controls (Upload visible ONLY to logged-in Admin) */}
           <div className="flex shrink-0 items-center gap-2">
-            {(allowPublicUploads || isAdminLoggedIn) && (
+            {isAdminLoggedIn && (
               <button
                 type="button"
                 onClick={onOpenUpload}
@@ -341,30 +337,23 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenAdmin}
-              className="flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors hover:border-[var(--accent)] sm:px-3"
-              style={{
-                backgroundColor:
-                  activeTab === 'admin' || isAdminLoggedIn
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-surface-muted)',
-                borderColor:
-                  activeTab === 'admin' || isAdminLoggedIn
-                    ? 'var(--accent)'
-                    : 'var(--border-subtle)',
-                color:
-                  activeTab === 'admin' || isAdminLoggedIn
-                    ? 'var(--accent-text)'
-                    : 'var(--text-secondary)',
-              }}
-              aria-label="لوحة الإدارة"
-              title="لوحة الإدارة (/admin)"
-            >
-              <ShieldCheck size={18} weight={activeTab === 'admin' ? 'fill' : 'duotone'} />
-              <span className="hidden md:inline">الإدارة</span>
-            </button>
+            {isAdminLoggedIn && (
+              <button
+                type="button"
+                onClick={onOpenAdmin}
+                className="flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors hover:border-[var(--accent)] sm:px-3"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent)',
+                  color: 'var(--accent-text)',
+                }}
+                aria-label="لوحة الإدارة"
+                title="لوحة الإدارة"
+              >
+                <ShieldCheck size={18} weight={activeTab === 'admin' ? 'fill' : 'duotone'} />
+                <span className="hidden md:inline">الإدارة</span>
+              </button>
+            )}
 
             <button
               type="button"

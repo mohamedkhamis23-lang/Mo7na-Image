@@ -5,7 +5,7 @@ import cors from 'cors';
 import multer from 'multer';
 import { BASE_PATH } from './base-path';
 import { closeDatabase, initDatabase, UPLOADS_DIR } from './db';
-import { getSiteSettings, initAdminDefaults } from './auth';
+import { getSiteSettings, initAdminDefaults, requireAdmin } from './auth';
 import { seedIfEmpty } from './seed';
 import { adminRouter } from './admin-routes';
 import {
@@ -16,6 +16,7 @@ import {
   getStats,
   listAlbums,
   listCategories,
+  listPeople,
   toggleLikeAlbum,
 } from './repository';
 import type { SortMode } from '../src/types';
@@ -109,6 +110,10 @@ function buildCoreRouter(): Router {
     res.json({ categories: listCategories() });
   });
 
+  router.get('/api/people', (_req, res) => {
+    res.json({ people: listPeople() });
+  });
+
   // Health & stats
   router.get('/api/health', (_req, res) => {
     res.json({
@@ -119,15 +124,15 @@ function buildCoreRouter(): Router {
     });
   });
 
-  // List albums with optional search, category, tag, creator, and sort
+  // List albums with optional search, category, tag, person, and sort
   router.get('/api/albums', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     const category = typeof req.query.category === 'string' ? req.query.category : undefined;
     const tag = typeof req.query.tag === 'string' ? req.query.tag : undefined;
-    const creator = typeof req.query.creator === 'string' ? req.query.creator : undefined;
+    const person = typeof req.query.person === 'string' ? req.query.person : undefined;
     const sort = typeof req.query.sort === 'string' ? (req.query.sort as SortMode) : 'popular';
 
-    const albums = listAlbums({ q, category, tag, creator, sort });
+    const albums = listAlbums({ q, category, tag, person, sort });
     res.json({
       albums,
       total: albums.length,
@@ -150,22 +155,15 @@ function buildCoreRouter(): Router {
     res.json(result);
   });
 
-  // Create album with multipart image uploads
-  router.post('/api/albums', upload.array('photos', 30), (req, res) => {
-    const settings = getSiteSettings();
+  // Create album with multipart image uploads (Admin only)
+  router.post('/api/albums', requireAdmin, upload.array('photos', 50), (req, res) => {
     const files = (req.files as Express.Multer.File[]) ?? [];
-
-    if (!settings.allowPublicUploads) {
-      for (const f of files) fs.rmSync(f.path, { force: true });
-      res.status(403).json({ error: 'النشر العام متوقف حالياً من قبل الإدارة.' });
-      return;
-    }
-
     const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
     const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
-    const category = typeof req.body.category === 'string' ? req.body.category.trim() : 'عمارة وتراث';
-    const creatorName = typeof req.body.creatorName === 'string' ? req.body.creatorName.trim() : '';
+    const category = typeof req.body.category === 'string' ? req.body.category.trim() : 'عام';
+    const peopleRaw = typeof req.body.people === 'string' ? req.body.people : '';
     const tagsRaw = typeof req.body.tags === 'string' ? req.body.tags : '';
+    const featured = req.body.featured === 'true' || req.body.featured === true;
 
     if (!title) {
       for (const f of files) fs.rmSync(f.path, { force: true });
@@ -178,17 +176,21 @@ function buildCoreRouter(): Router {
       return;
     }
 
+    const people = peopleRaw
+      .split(/[,،\n]+/)
+      .map((p: string) => p.trim())
+      .filter(Boolean);
+
     const tags = tagsRaw
       .split(/[,،\s#]+/)
-      .map((t) => t.trim())
+      .map((t: string) => t.trim())
       .filter(Boolean);
 
     const photos = files.map((file, idx) => {
       const cleanName = path.basename(file.originalname, path.extname(file.originalname));
       return {
         src: `/uploads/${file.filename}`,
-        caption: cleanName || `${title} — لقطة ${idx + 1}`,
-        location: 'مجموعة مرفوعة',
+        caption: cleanName || `${title} — ${idx + 1}`,
       };
     });
 
@@ -196,8 +198,9 @@ function buildCoreRouter(): Router {
       title,
       description,
       category,
-      creatorName,
+      people,
       tags,
+      featured,
       photos,
     });
 
@@ -215,8 +218,8 @@ function buildCoreRouter(): Router {
     res.json(updated);
   });
 
-  // Delete an album and remove any locally uploaded files
-  router.delete('/api/albums/:id', (req, res) => {
+  // Delete an album and remove any locally uploaded files (Admin only)
+  router.delete('/api/albums/:id', requireAdmin, (req, res) => {
     const { deleted, uploadPaths } = deleteAlbum(req.params.id);
     if (!deleted) {
       res.status(404).json({ error: 'الألبوم غير موجود.' });

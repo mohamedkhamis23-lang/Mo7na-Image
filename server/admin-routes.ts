@@ -14,18 +14,23 @@ import {
 import { db, DB_PATH, logAdminAction, UPLOADS_DIR } from './db';
 import {
   addPhotosToAlbum,
+  createAlbum,
   createCategory,
+  createPerson,
   deleteAlbum,
   deleteCategory,
+  deletePerson,
   deletePhotoFromAlbum,
   deleteTag,
   getAdminOverview,
   getPopularTags,
   listAlbums,
   listCategories,
+  listPeople,
   renameCategory,
   renameTag,
   updateAlbum,
+  updatePerson,
 } from './repository';
 import type { SortMode } from '../src/types';
 
@@ -35,19 +40,34 @@ const storage = multer.diskStorage({
   destination: (_req, _file, cb) => cb(null, UPLOADS_DIR),
   filename: (_req, file, cb) => {
     const ext = path.extname(file.originalname).toLowerCase() || '.jpg';
-    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'].includes(ext) ? ext : '.jpg';
+    const safeExt = ['.jpg', '.jpeg', '.png', '.webp', '.gif', '.avif'].includes(ext)
+      ? ext
+      : '.jpg';
     cb(null, `img-${Date.now()}-${Math.random().toString(36).slice(2, 9)}${safeExt}`);
   },
 });
 
 const upload = multer({
   storage,
-  limits: { fileSize: 20 * 1024 * 1024, files: 30 },
+  limits: { fileSize: 20 * 1024 * 1024, files: 50 },
   fileFilter: (_req, file, cb) => {
     if (file.mimetype.startsWith('image/')) cb(null, true);
     else cb(new Error('يُسمح برفع ملفات الصور فقط.'));
   },
 });
+
+function parseCommaList(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((x) => String(x).trim()).filter(Boolean);
+  }
+  if (typeof raw === 'string') {
+    return raw
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+  }
+  return [];
+}
 
 // ===== Auth Endpoints =====
 adminRouter.post('/login', (req, res) => {
@@ -126,7 +146,6 @@ adminRouter.use(requireAdmin);
 adminRouter.get('/overview', (_req, res) => {
   const overview = getAdminOverview();
 
-  // Compute disk usage of uploads folder
   let uploadBytes = 0;
   let uploadFilesCount = 0;
   if (fs.existsSync(UPLOADS_DIR)) {
@@ -153,18 +172,70 @@ adminRouter.get('/overview', (_req, res) => {
   });
 });
 
-// ===== 2. Albums Management =====
+// ===== 2. Albums Management (Admin-Only Upload & CRUD) =====
 adminRouter.get('/albums', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : undefined;
-  const category = typeof req.query.category === 'string' && req.query.category !== 'all' ? req.query.category : undefined;
+  const category =
+    typeof req.query.category === 'string' && req.query.category !== 'all'
+      ? req.query.category
+      : undefined;
+  const person = typeof req.query.person === 'string' ? req.query.person : undefined;
   const sort = typeof req.query.sort === 'string' ? (req.query.sort as SortMode) : 'newest';
   const featuredOnly = req.query.featured === 'true';
 
-  let albums = listAlbums({ q, category, sort });
+  let albums = listAlbums({ q, category, person, sort });
   if (featuredOnly) {
     albums = albums.filter((a) => a.featured);
   }
   res.json({ albums, total: albums.length });
+});
+
+adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res) => {
+  const files = (req.files as Express.Multer.File[]) ?? [];
+  const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
+  const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
+  const category = typeof req.body.category === 'string' ? req.body.category.trim() : 'عام';
+  const people = parseCommaList(req.body.people);
+  const tags =
+    typeof req.body.tags === 'string'
+      ? req.body.tags
+          .split(/[,،\s#]+/)
+          .map((t: string) => t.trim())
+          .filter(Boolean)
+      : [];
+  const featured = req.body.featured === 'true' || req.body.featured === true;
+
+  if (!title) {
+    for (const f of files) fs.rmSync(f.path, { force: true });
+    res.status(400).json({ error: 'يرجى إدخال عنوان للألبوم.' });
+    return;
+  }
+
+  if (files.length === 0) {
+    res.status(400).json({ error: 'يرجى رفع صورة واحدة على الأقل.' });
+    return;
+  }
+
+  const photos = files.map((file, idx) => {
+    const cleanName = path.basename(file.originalname, path.extname(file.originalname));
+    return {
+      src: `/uploads/${file.filename}`,
+      caption: cleanName || `${title} — ${idx + 1}`,
+    };
+  });
+
+  const album = createAlbum({
+    title,
+    description,
+    category,
+    people,
+    tags,
+    featured,
+    photos,
+  });
+
+  logAdminAction(req.adminUser!.username, 'إنشاء ألبوم', album.title, `${photos.length} صور`);
+  res.status(201).json({ album });
 });
 
 adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
@@ -178,12 +249,14 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
           .filter(Boolean)
       : undefined;
 
+  const people =
+    req.body?.people !== undefined ? parseCommaList(req.body.people) : undefined;
+
   const updated = updateAlbum(String(req.params.id), {
     title: req.body?.title,
     description: req.body?.description,
     category: req.body?.category,
-    creatorName: req.body?.creatorName,
-    creatorVerified: typeof req.body?.creatorVerified === 'boolean' ? req.body.creatorVerified : undefined,
+    people,
     featured: typeof req.body?.featured === 'boolean' ? req.body.featured : undefined,
     rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,
     coverImage: req.body?.coverImage,
@@ -199,7 +272,7 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
   res.json({ album: updated });
 });
 
-adminRouter.post('/albums/:id/photos', upload.array('photos', 30), (req: AuthedRequest, res) => {
+adminRouter.post('/albums/:id/photos', upload.array('photos', 50), (req: AuthedRequest, res) => {
   const files = (req.files as Express.Multer.File[]) ?? [];
   if (files.length === 0) {
     res.status(400).json({ error: 'يرجى اختيار صورة واحدة على الأقل.' });
@@ -263,7 +336,59 @@ adminRouter.delete('/albums/:id', (req: AuthedRequest, res) => {
   res.json({ ok: true, id: req.params.id });
 });
 
-// ===== 3. Categories Management =====
+// ===== 3. People / Models / Actors Management =====
+adminRouter.get('/people', (_req, res) => {
+  res.json({ people: listPeople() });
+});
+
+adminRouter.post('/people', (req: AuthedRequest, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : '';
+  const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim() : '';
+  const avatar = typeof req.body?.avatar === 'string' ? req.body.avatar.trim() : '';
+  if (!name) {
+    res.status(400).json({ error: 'يرجى إدخال الاسم.' });
+    return;
+  }
+  try {
+    const person = createPerson(name, bio, avatar);
+    logAdminAction(req.adminUser!.username, 'إضافة شخصية/موديل', name);
+    res.status(201).json({ person, people: listPeople() });
+  } catch {
+    res.status(409).json({ error: 'هذا الاسم مسجل بالفعل.' });
+  }
+});
+
+adminRouter.put('/people/:id', (req: AuthedRequest, res) => {
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : undefined;
+  const bio = typeof req.body?.bio === 'string' ? req.body.bio.trim() : undefined;
+  const avatar = typeof req.body?.avatar === 'string' ? req.body.avatar.trim() : undefined;
+  try {
+    const updated = updatePerson(Number(req.params.id), { name, bio, avatar });
+    if (!updated) {
+      res.status(404).json({ error: 'السجل غير موجود.' });
+      return;
+    }
+    logAdminAction(req.adminUser!.username, 'تعديل شخصية/موديل', updated.name);
+    res.json({ person: updated, people: listPeople() });
+  } catch {
+    res.status(409).json({ error: 'يوجد سجل آخر بهذا الاسم.' });
+  }
+});
+
+adminRouter.delete('/people/:id', (req: AuthedRequest, res) => {
+  const existing = db
+    .prepare('SELECT name FROM people WHERE id = ?')
+    .get(Number(req.params.id)) as unknown as { name: string } | undefined;
+  const ok = deletePerson(Number(req.params.id));
+  if (!ok) {
+    res.status(404).json({ error: 'السجل غير موجود.' });
+    return;
+  }
+  logAdminAction(req.adminUser!.username, 'حذف شخصية/موديل', existing?.name || `#${req.params.id}`);
+  res.json({ ok: true, people: listPeople() });
+});
+
+// ===== 4. Categories Management =====
 adminRouter.get('/categories', (_req, res) => {
   res.json({ categories: listCategories() });
 });
@@ -312,7 +437,7 @@ adminRouter.delete('/categories/:id', (req: AuthedRequest, res) => {
   res.json({ ok: true, categories: listCategories() });
 });
 
-// ===== 4. Tags Management =====
+// ===== 5. Tags Management =====
 adminRouter.get('/tags', (_req, res) => {
   res.json({ tags: getPopularTags() });
 });
@@ -336,10 +461,8 @@ adminRouter.delete('/tags/:tag', (req: AuthedRequest, res) => {
   res.json({ ok: true, removed, tags: getPopularTags() });
 });
 
-// ===== 5. Media Library =====
+// ===== 6. Media Library =====
 adminRouter.get('/media', (_req, res) => {
-  const publicImagesDir = path.resolve(process.cwd(), 'public', 'images');
-
   const usedSrcs = new Set(
     (db.prepare('SELECT DISTINCT src FROM photos').all() as unknown as { src: string }[]).map(
       (r) => r.src
@@ -373,29 +496,11 @@ adminRouter.get('/media', (_req, res) => {
     }
   }
 
-  if (fs.existsSync(publicImagesDir)) {
-    for (const name of fs.readdirSync(publicImagesDir)) {
-      const full = path.join(publicImagesDir, name);
-      const stat = fs.statSync(full);
-      if (stat.isFile()) {
-        const url = `/images/${name}`;
-        items.push({
-          name,
-          url,
-          sizeBytes: stat.size,
-          source: 'curated',
-          inUse: usedSrcs.has(url),
-          modifiedAt: stat.mtime.toISOString(),
-        });
-      }
-    }
-  }
-
   items.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
   res.json({ items });
 });
 
-adminRouter.post('/media/upload', upload.array('photos', 20), (req: AuthedRequest, res) => {
+adminRouter.post('/media/upload', upload.array('photos', 30), (req: AuthedRequest, res) => {
   const files = (req.files as Express.Multer.File[]) ?? [];
   if (files.length === 0) {
     res.status(400).json({ error: 'يرجى اختيار صور للرفع.' });
@@ -422,7 +527,7 @@ adminRouter.delete('/media/:filename', (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
-// ===== 6. Site Settings =====
+// ===== 7. Site Settings =====
 adminRouter.get('/settings', (_req, res) => {
   res.json({ settings: getSiteSettings() });
 });
@@ -432,9 +537,9 @@ adminRouter.put('/settings', (req: AuthedRequest, res) => {
     siteName: req.body?.siteName,
     siteTagline: req.body?.siteTagline,
     siteDescription: req.body?.siteDescription,
-    albumsPerPage: req.body?.albumsPerPage !== undefined ? Number(req.body.albumsPerPage) : undefined,
-    allowPublicUploads:
-      typeof req.body?.allowPublicUploads === 'boolean' ? req.body.allowPublicUploads : undefined,
+    albumsPerPage:
+      req.body?.albumsPerPage !== undefined ? Number(req.body.albumsPerPage) : undefined,
+    allowPublicUploads: false,
   });
   logAdminAction(req.adminUser!.username, 'تحديث إعدادات الموقع', updated.siteName);
   res.json({ settings: updated });

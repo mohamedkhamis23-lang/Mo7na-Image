@@ -25,6 +25,7 @@ import {
   UploadSimple,
   ArrowSquareOut,
   ClockCounterClockwise,
+  Users,
 } from '@phosphor-icons/react';
 import {
   adminApi,
@@ -36,12 +37,12 @@ import {
   setAdminToken,
   SiteSettings,
 } from '../../services/adminApi';
-import { GalleryAlbum } from '../../types';
+import { GalleryAlbum, PersonSummary } from '../../types';
 import { formatCompactNumber } from '../../utils/format';
 import { resolveAssetUrl } from '../../utils/paths';
 import { AlbumEditorModal } from './AlbumEditorModal';
 
-type AdminTab = 'overview' | 'albums' | 'categories' | 'tags' | 'media' | 'settings';
+type AdminTab = 'overview' | 'albums' | 'people' | 'categories' | 'tags' | 'media' | 'settings';
 
 interface AdminPanelProps {
   onExit: () => void;
@@ -82,6 +83,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   // Dashboard state
   const [overview, setOverview] = useState<AdminOverviewResponse | null>(null);
   const [albums, setAlbums] = useState<GalleryAlbum[]>([]);
+  const [people, setPeople] = useState<PersonSummary[]>([]);
   const [categories, setCategories] = useState<CategorySummary[]>([]);
   const [tags, setTags] = useState<{ tag: string; count: number }[]>([]);
   const [media, setMedia] = useState<MediaFileItem[]>([]);
@@ -93,6 +95,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [albumFeaturedOnly, setAlbumFeaturedOnly] = useState(false);
   const [editingAlbum, setEditingAlbum] = useState<GalleryAlbum | null>(null);
 
+  // People management
+  const [newPersonName, setNewPersonName] = useState('');
+  const [newPersonBio, setNewPersonBio] = useState('');
+  const [personSearch, setPersonSearch] = useState('');
+  const [editingPersonId, setEditingPersonId] = useState<number | null>(null);
+  const [editingPersonName, setEditingPersonName] = useState('');
+  const [editingPersonBio, setEditingPersonBio] = useState('');
+
   // Categories management
   const [newCategoryName, setNewCategoryName] = useState('');
   const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
@@ -103,8 +113,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [renamingTag, setRenamingTag] = useState<string | null>(null);
   const [renamingTagValue, setRenamingTagValue] = useState('');
 
-  // Media filter & upload
-  const [mediaFilter, setMediaFilter] = useState<'all' | 'upload' | 'curated'>('all');
+  // Media upload
   const mediaInputRef = useRef<HTMLInputElement>(null);
 
   // Settings & Password
@@ -113,14 +122,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     siteTagline: 'ألبومات وصور عربية عالية الدقة',
     siteDescription: '',
     albumsPerPage: 15,
-    allowPublicUploads: true,
+    allowPublicUploads: false,
   });
   const [savingSettings, setSavingSettings] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
 
-  // Verify existing admin token on mount
   useEffect(() => {
     const token = getAdminToken();
     if (!token) {
@@ -144,13 +152,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     if (!user) return;
     setLoading(true);
     try {
-      const [ov, albRes, catRes, tagRes, medRes] = await Promise.all([
+      const [ov, albRes, pplRes, catRes, tagRes, medRes] = await Promise.all([
         adminApi.getOverview(),
         adminApi.listAlbums({
           q: albumSearch,
           category: albumCategory,
           featured: albumFeaturedOnly,
         }),
+        adminApi.listPeople(),
         adminApi.listCategories(),
         adminApi.listTags(),
         adminApi.listMedia(),
@@ -158,6 +167,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       setOverview(ov);
       setSettingsForm(ov.settings);
       setAlbums(albRes.albums);
+      setPeople(pplRes.people);
       setCategories(catRes.categories);
       setTags(tagRes.tags);
       setMedia(medRes.items);
@@ -229,6 +239,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       onDataChanged();
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر حذف الألبوم');
+    }
+  };
+
+  const handleCreatePerson = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newPersonName.trim()) return;
+    try {
+      const res = await adminApi.createPerson(newPersonName.trim(), newPersonBio.trim());
+      setPeople(res.people);
+      setNewPersonName('');
+      setNewPersonBio('');
+      onDataChanged();
+      onNotify('تمت إضافة الشخصية بنجاح');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر إضافة الشخصية');
+    }
+  };
+
+  const handleUpdatePerson = async (id: number) => {
+    if (!editingPersonName.trim()) return;
+    try {
+      const res = await adminApi.updatePerson(id, {
+        name: editingPersonName.trim(),
+        bio: editingPersonBio.trim(),
+      });
+      setPeople(res.people);
+      setEditingPersonId(null);
+      onDataChanged();
+      onNotify('تم تحديث بيانات الشخصية');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر تعديل البيانات');
+    }
+  };
+
+  const handleDeletePerson = async (person: PersonSummary) => {
+    if (!window.confirm(`حذف «${person.name}» من قائمة الشخصيات؟ (لن يتم حذف الألبومات)`)) return;
+    try {
+      const res = await adminApi.deletePerson(person.id);
+      setPeople(res.people);
+      onDataChanged();
+      onNotify('تم الحذف بنجاح');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر الحذف');
     }
   };
 
@@ -317,7 +370,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const handleDeleteMedia = async (item: MediaFileItem) => {
-    if (item.source !== 'upload') return;
     if (!window.confirm(`حذف الملف ${item.name} من الخادم نهائياً؟`)) return;
     try {
       await adminApi.deleteMedia(item.name);
@@ -368,7 +420,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     );
   }
 
-  // ===== Login Gate (matching Story & Video admin convention) =====
+  // ===== Login Gate =====
   if (!user) {
     return (
       <div className="mx-auto flex min-h-[75dvh] max-w-md flex-col justify-center px-4 py-12">
@@ -390,7 +442,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </span>
             <h1 className="font-display mt-3 text-2xl font-extrabold">لوحة إدارة مَعرِض</h1>
             <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-              سجّل الدخول لإدارة الألبومات، الصور، التصنيفات، الوسوم، وإعدادات المنصة
+              سجّل الدخول لرفع وإدارة الألبومات، الشخصيات والموديلز، التصنيفات، الوسوم، وإعدادات المنصة
             </p>
           </div>
 
@@ -468,28 +520,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
           </form>
 
-          {import.meta.env.DEV && (
-            <div
-              className="mt-5 rounded-xl border p-3 text-xs"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              <p className="font-bold" style={{ color: 'var(--text-secondary)' }}>
-                بيانات الدخول المحلية (وضع التطوير فقط):
-              </p>
-              <p className="mt-1" dir="ltr">
-                Username: <strong>admin</strong> &nbsp;|&nbsp; Password: <strong>admin1234</strong>
-              </p>
-            </div>
-          )}
-
           <button
             type="button"
             onClick={onExit}
-            className="mt-4 flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-bold hover:underline"
+            className="mt-5 flex w-full cursor-pointer items-center justify-center gap-1.5 text-xs font-bold hover:underline"
             style={{ color: 'var(--text-muted)' }}
           >
             <ArrowRight size={14} weight="bold" />
@@ -508,6 +542,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       label: 'الألبومات',
       icon: <Images size={17} weight="duotone" />,
       count: overview?.totals.totalAlbums,
+    },
+    {
+      id: 'people',
+      label: 'الشخصيات والموديلز',
+      icon: <Users size={17} weight="duotone" />,
+      count: people.length,
     },
     {
       id: 'categories',
@@ -530,12 +570,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     { id: 'settings', label: 'الإعدادات والأمان', icon: <GearSix size={17} weight="duotone" /> },
   ];
 
+  const filteredPeople = personSearch.trim()
+    ? people.filter(
+        (p) =>
+          p.name.toLowerCase().includes(personSearch.trim().toLowerCase()) ||
+          p.bio.toLowerCase().includes(personSearch.trim().toLowerCase())
+      )
+    : people;
+
   const filteredTags = tagSearch.trim()
     ? tags.filter((t) => t.tag.includes(tagSearch.trim()))
     : tags;
-
-  const filteredMedia =
-    mediaFilter === 'all' ? media : media.filter((m) => m.source === mediaFilter);
 
   const maxCatViews = Math.max(1, ...(overview?.categories.map((c) => c.totalViews) || [1]));
 
@@ -556,7 +601,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           <div>
             <h1 className="font-display text-2xl font-extrabold sm:text-3xl">لوحة إدارة مَعرِض</h1>
             <p className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-              مرحباً {user.displayName} ({user.username}) • متصل بقاعدة بيانات SQLite
+              مرحباً {user.displayName} ({user.username}) • النشر مقتصر على الإدارة
             </p>
           </div>
         </div>
@@ -650,15 +695,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {/* ===== TAB 1: OVERVIEW ===== */}
       {activeTab === 'overview' && overview && (
         <div className="space-y-6">
-          {/* KPI Cards */}
           <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-6">
             {[
-              { label: 'إجمالي الألبومات', value: overview.totals.totalAlbums, icon: <Images size={18} weight="duotone" /> },
-              { label: 'إجمالي الصور', value: overview.totals.totalPhotos, icon: <ImageIcon size={18} weight="duotone" /> },
-              { label: 'المشاهدات', value: formatCompactNumber(overview.totals.totalViews), icon: <Eye size={18} weight="duotone" /> },
-              { label: 'الإعجابات', value: formatCompactNumber(overview.totals.totalLikes), icon: <Heart size={18} weight="duotone" /> },
-              { label: 'الألبومات المميزة', value: overview.totals.featuredAlbums, icon: <Star size={18} weight="duotone" /> },
-              { label: 'مساحة المرفوعات', value: formatBytes(overview.storage.uploadBytes), icon: <Database size={18} weight="duotone" /> },
+              { label: 'إجمالي الألبومات', value: overview.totals.totalAlbums, icon: <Images size={18} weight="duotone" />, ltr: false },
+              { label: 'إجمالي الصور', value: overview.totals.totalPhotos, icon: <ImageIcon size={18} weight="duotone" />, ltr: false },
+              { label: 'الشخصيات والموديلز', value: overview.totals.totalPeople, icon: <Users size={18} weight="duotone" />, ltr: false },
+              { label: 'المشاهدات', value: formatCompactNumber(overview.totals.totalViews), icon: <Eye size={18} weight="duotone" />, ltr: false },
+              { label: 'الإعجابات', value: formatCompactNumber(overview.totals.totalLikes), icon: <Heart size={18} weight="duotone" />, ltr: false },
+              { label: 'مساحة المرفوعات', value: formatBytes(overview.storage.uploadBytes), icon: <Database size={18} weight="duotone" />, ltr: true },
             ].map((kpi) => (
               <div
                 key={kpi.label}
@@ -675,7 +719,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </span>
                   {kpi.icon}
                 </div>
-                <p className="tabular-nums-ar mt-2 font-display text-2xl font-extrabold">
+                <p
+                  dir={kpi.ltr ? 'ltr' : undefined}
+                  className="tabular-nums-ar mt-2 font-display text-2xl font-extrabold"
+                  style={kpi.ltr ? { textAlign: 'right' } : undefined}
+                >
                   {kpi.value}
                 </p>
               </div>
@@ -694,7 +742,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <h2 className="mb-4 font-display text-lg font-extrabold">توزيع التصنيفات</h2>
               <div className="space-y-3">
                 {overview.categories.map((cat) => {
-                  const pct = Math.max(6, Math.round((cat.totalViews / maxCatViews) * 100));
+                  const pct =
+                    cat.totalViews > 0
+                      ? Math.max(6, Math.round((cat.totalViews / maxCatViews) * 100))
+                      : 0;
                   return (
                     <div key={cat.id} className="space-y-1">
                       <div className="flex items-center justify-between text-xs font-semibold">
@@ -727,38 +778,55 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               }}
             >
               <h2 className="mb-4 font-display text-lg font-extrabold">أكثر الألبومات مشاهدة</h2>
-              <div className="space-y-2.5">
-                {overview.topAlbums.map((alb) => (
-                  <div
-                    key={alb.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border p-2.5"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-muted)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
+              {overview.topAlbums.length === 0 ? (
+                <div className="flex flex-col items-center justify-center py-10 text-center">
+                  <p className="text-sm font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    لا توجد ألبومات منشورة بعد.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={onOpenNewAlbum}
+                    className="mt-3 inline-flex cursor-pointer items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
                   >
-                    <div className="flex min-w-0 items-center gap-3">
-                      <img
-                        src={resolveAssetUrl(alb.coverImage)}
-                        alt=""
-                        className="h-12 w-12 shrink-0 rounded-lg object-cover"
-                      />
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-bold">{alb.title}</p>
-                        <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                          {alb.category} • {alb.creatorName} • {alb.photoCount} صورة
+                    <Plus size={15} weight="bold" />
+                    <span>إضافة أول ألبوم</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  {overview.topAlbums.map((alb) => (
+                    <div
+                      key={alb.id}
+                      className="flex items-center justify-between gap-3 rounded-xl border p-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex min-w-0 items-center gap-3">
+                        <img
+                          src={resolveAssetUrl(alb.coverImage)}
+                          alt=""
+                          className="h-12 w-12 shrink-0 rounded-lg object-cover"
+                        />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-bold">{alb.title}</p>
+                          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {alb.category} • {alb.photoCount} صورة
+                          </p>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-left text-xs font-bold">
+                        <p className="tabular-nums-ar">{formatCompactNumber(alb.views)} مشاهدة</p>
+                        <p className="tabular-nums-ar" style={{ color: 'var(--rating-high)' }}>
+                          {alb.rating}%
                         </p>
                       </div>
                     </div>
-                    <div className="shrink-0 text-left text-xs font-bold">
-                      <p className="tabular-nums-ar">{formatCompactNumber(alb.views)} مشاهدة</p>
-                      <p className="tabular-nums-ar" style={{ color: 'var(--rating-high)' }}>
-                        {alb.rating}%
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                  ))}
+                </div>
+              )}
             </section>
           </div>
 
@@ -816,7 +884,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-3">
             <div
-              className="flex flex-1 min-w-[220px] items-center rounded-xl border px-3"
+              className="flex min-w-[220px] flex-1 items-center rounded-xl border px-3"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -827,7 +895,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 type="search"
                 value={albumSearch}
                 onChange={(e) => setAlbumSearch(e.target.value)}
-                placeholder="بحث في الألبومات بالعنوان أو المصور أو الوسم..."
+                placeholder="بحث في الألبومات بالعنوان أو الشخصية أو الوسم..."
                 className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
               />
             </div>
@@ -849,7 +917,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               ))}
             </select>
 
-            <label className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-xs font-bold"
+            <label
+              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-xs font-bold"
               style={{
                 backgroundColor: albumFeaturedOnly ? 'var(--accent-soft)' : 'var(--bg-surface)',
                 borderColor: albumFeaturedOnly ? 'var(--accent)' : 'var(--border-subtle)',
@@ -866,127 +935,357 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </label>
           </div>
 
-          <div
-            className="overflow-x-auto rounded-2xl border"
-            style={{
-              backgroundColor: 'var(--bg-surface)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <table className="w-full min-w-[760px] text-right text-sm">
-              <thead>
-                <tr
-                  className="border-b text-xs font-bold"
-                  style={{
-                    borderColor: 'var(--border-subtle)',
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    color: 'var(--text-muted)',
-                  }}
-                >
-                  <th className="px-4 py-3">الألبوم</th>
-                  <th className="px-3 py-3">التصنيف</th>
-                  <th className="px-3 py-3">الصور</th>
-                  <th className="px-3 py-3">المشاهدات</th>
-                  <th className="px-3 py-3">التقييم</th>
-                  <th className="px-3 py-3 text-center">مميز</th>
-                  <th className="px-4 py-3 text-left">إجراءات</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {albums.map((album) => (
-                  <tr key={album.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
-                    <td className="px-4 py-3">
-                      <div className="flex items-center gap-3">
-                        <img
-                          src={resolveAssetUrl(album.coverImage)}
-                          alt=""
-                          className="h-12 w-12 shrink-0 rounded-xl object-cover"
-                        />
-                        <div className="min-w-0 max-w-xs">
-                          <p className="truncate font-bold">{album.title}</p>
-                          <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
-                            {album.creator.name} • {album.publishedAt}
-                          </p>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="px-3 py-3">
-                      <span
-                        className="rounded-lg px-2.5 py-1 text-xs font-semibold"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          color: 'var(--text-secondary)',
-                        }}
-                      >
-                        {album.category}
-                      </span>
-                    </td>
-                    <td className="tabular-nums-ar px-3 py-3 font-semibold">{album.photos.length}</td>
-                    <td className="tabular-nums-ar px-3 py-3 font-semibold">
-                      {formatCompactNumber(album.views)}
-                    </td>
-                    <td
-                      className="tabular-nums-ar px-3 py-3 font-bold"
-                      style={{ color: 'var(--rating-high)' }}
-                    >
-                      {album.rating}%
-                    </td>
-                    <td className="px-3 py-3 text-center">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleFeatured(album)}
-                        className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-amber-500/15"
-                        aria-label={album.featured ? 'إزالة التمييز' : 'تمييز الألبوم'}
-                      >
-                        <Star
-                          size={18}
-                          weight={album.featured ? 'fill' : 'regular'}
-                          className={album.featured ? 'text-amber-500' : 'text-neutral-400'}
-                        />
-                      </button>
-                    </td>
-                    <td className="px-4 py-3">
-                      <div className="flex items-center justify-end gap-1.5">
-                        <button
-                          type="button"
-                          onClick={() => onOpenAlbumView(album)}
-                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                          title="معاينة الألبوم"
-                          aria-label="معاينة الألبوم"
-                        >
-                          <ArrowSquareOut size={15} weight="bold" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setEditingAlbum(album)}
-                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                          title="تعديل الألبوم والصور"
-                          aria-label="تعديل الألبوم"
-                        >
-                          <PencilSimple size={15} weight="bold" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAlbum(album)}
-                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 text-rose-500 transition-colors hover:bg-rose-500/15"
-                          title="حذف الألبوم"
-                          aria-label="حذف الألبوم"
-                        >
-                          <Trash size={15} weight="bold" />
-                        </button>
-                      </div>
-                    </td>
+          {albums.length === 0 ? (
+            <div
+              className="rounded-2xl border p-12 text-center"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <p className="text-sm font-bold" style={{ color: 'var(--text-secondary)' }}>
+                لا توجد ألبومات حالياً.
+              </p>
+              <button
+                type="button"
+                onClick={onOpenNewAlbum}
+                className="mt-4 inline-flex cursor-pointer items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <Plus size={16} weight="bold" />
+                <span>إضافة ألبوم جديد</span>
+              </button>
+            </div>
+          ) : (
+            <div
+              className="overflow-x-auto rounded-2xl border"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <table className="w-full min-w-[780px] text-right text-sm">
+                <thead>
+                  <tr
+                    className="border-b text-xs font-bold"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <th className="px-4 py-3">الألبوم</th>
+                    <th className="px-3 py-3">الشخصيات</th>
+                    <th className="px-3 py-3">التصنيف</th>
+                    <th className="px-3 py-3">الصور</th>
+                    <th className="px-3 py-3">المشاهدات</th>
+                    <th className="px-3 py-3 text-center">مميز</th>
+                    <th className="px-4 py-3 text-left">إجراءات</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {albums.map((album) => (
+                    <tr key={album.id} className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
+                      <td className="px-4 py-3">
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={resolveAssetUrl(album.coverImage)}
+                            alt=""
+                            className="h-12 w-12 shrink-0 rounded-xl object-cover"
+                          />
+                          <div className="min-w-0 max-w-xs">
+                            <p className="truncate font-bold">{album.title}</p>
+                            <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
+                              {album.publishedAt}
+                            </p>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="px-3 py-3">
+                        {album.people.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {album.people.slice(0, 3).map((p) => (
+                              <span
+                                key={p}
+                                className="rounded-md px-2 py-0.5 text-xs font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-text)',
+                                }}
+                              >
+                                {p}
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                            —
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3">
+                        <span
+                          className="rounded-lg px-2.5 py-1 text-xs font-semibold"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {album.category}
+                        </span>
+                      </td>
+                      <td className="tabular-nums-ar px-3 py-3 font-semibold">
+                        {album.photos.length}
+                      </td>
+                      <td className="tabular-nums-ar px-3 py-3 font-semibold">
+                        {formatCompactNumber(album.views)}
+                      </td>
+                      <td className="px-3 py-3 text-center">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleFeatured(album)}
+                          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg transition-colors hover:bg-amber-500/15"
+                          aria-label={album.featured ? 'إزالة التمييز' : 'تمييز الألبوم'}
+                        >
+                          <Star
+                            size={18}
+                            weight={album.featured ? 'fill' : 'regular'}
+                            className={album.featured ? 'text-amber-500' : 'text-neutral-400'}
+                          />
+                        </button>
+                      </td>
+                      <td className="px-4 py-3">
+                        <div className="flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => onOpenAlbumView(album)}
+                            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="معاينة الألبوم"
+                            aria-label="معاينة الألبوم"
+                          >
+                            <ArrowSquareOut size={15} weight="bold" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingAlbum(album)}
+                            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="تعديل الألبوم والصور"
+                            aria-label="تعديل الألبوم"
+                          >
+                            <PencilSimple size={15} weight="bold" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteAlbum(album)}
+                            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 text-rose-500 transition-colors hover:bg-rose-500/15"
+                            title="حذف الألبوم"
+                            aria-label="حذف الألبوم"
+                          >
+                            <Trash size={15} weight="bold" />
+                          </button>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
       )}
 
-      {/* ===== TAB 3: CATEGORIES MANAGEMENT ===== */}
+      {/* ===== TAB 3: PEOPLE / MODELS / ACTORS ===== */}
+      {activeTab === 'people' && (
+        <div className="space-y-4">
+          <form onSubmit={handleCreatePerson} className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <input
+              type="text"
+              value={newPersonName}
+              onChange={(e) => setNewPersonName(e.target.value)}
+              placeholder="اسم الشخصية / الموديل / الممثل..."
+              className="h-11 rounded-xl border px-4 text-sm outline-none focus:border-[var(--accent)] sm:col-span-5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            />
+            <input
+              type="text"
+              value={newPersonBio}
+              onChange={(e) => setNewPersonBio(e.target.value)}
+              placeholder="نبذة قصيرة (اختياري)..."
+              className="h-11 rounded-xl border px-4 text-sm outline-none focus:border-[var(--accent)] sm:col-span-5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            />
+            <button
+              type="submit"
+              className="inline-flex h-11 cursor-pointer items-center justify-center gap-1.5 rounded-xl px-5 text-sm font-bold text-white sm:col-span-2"
+              style={{ backgroundColor: 'var(--accent)' }}
+            >
+              <Plus size={16} weight="bold" />
+              <span>إضافة</span>
+            </button>
+          </form>
+
+          {people.length > 0 && (
+            <div
+              className="flex max-w-md items-center rounded-xl border px-3"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <MagnifyingGlass size={17} style={{ color: 'var(--text-muted)' }} />
+              <input
+                type="search"
+                value={personSearch}
+                onChange={(e) => setPersonSearch(e.target.value)}
+                placeholder="ابحث في الشخصيات..."
+                className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
+              />
+            </div>
+          )}
+
+          {filteredPeople.length === 0 ? (
+            <div
+              className="rounded-2xl border p-12 text-center text-sm"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              لا توجد شخصيات مضافة بعد. يمكنك إضافتها من النموذج أعلاه أو مباشرة عند رفع أي ألبوم.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+              {filteredPeople.map((person) => (
+                <div
+                  key={person.id}
+                  className="flex items-start justify-between gap-3 rounded-2xl border p-4"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="min-w-0 flex-1">
+                    {editingPersonId === person.id ? (
+                      <div className="space-y-2">
+                        <input
+                          type="text"
+                          value={editingPersonName}
+                          onChange={(e) => setEditingPersonName(e.target.value)}
+                          className="h-9 w-full rounded-lg border px-2.5 text-sm outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            borderColor: 'var(--border-subtle)',
+                          }}
+                        />
+                        <input
+                          type="text"
+                          value={editingPersonBio}
+                          onChange={(e) => setEditingPersonBio(e.target.value)}
+                          placeholder="نبذة..."
+                          className="h-9 w-full rounded-lg border px-2.5 text-xs outline-none focus:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            borderColor: 'var(--border-subtle)',
+                          }}
+                        />
+                        <div className="flex gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleUpdatePerson(person.id)}
+                            className="h-8 cursor-pointer rounded-lg px-3 text-xs font-bold text-white"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                          >
+                            حفظ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditingPersonId(null)}
+                            className="h-8 cursor-pointer rounded-lg border px-3 text-xs font-bold"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            إلغاء
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-3">
+                        {person.avatar ? (
+                          <img
+                            src={resolveAssetUrl(person.avatar)}
+                            alt={person.name}
+                            className="h-11 w-11 shrink-0 rounded-xl object-cover"
+                          />
+                        ) : (
+                          <div
+                            className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl font-display font-extrabold text-white"
+                            style={{ backgroundColor: 'var(--accent)' }}
+                          >
+                            {person.name.charAt(0)}
+                          </div>
+                        )}
+                        <div className="min-w-0">
+                          <h3 className="truncate font-display text-base font-extrabold">
+                            {person.name}
+                          </h3>
+                          {person.bio && (
+                            <p className="truncate text-xs" style={{ color: 'var(--text-secondary)' }}>
+                              {person.bio}
+                            </p>
+                          )}
+                          <p
+                            className="tabular-nums-ar mt-0.5 text-xs"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
+                            {person.albumCount} ألبومات • {person.photoCount} صورة •{' '}
+                            {formatCompactNumber(person.totalViews)} مشاهدة
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {editingPersonId !== person.id && (
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingPersonId(person.id);
+                          setEditingPersonName(person.name);
+                          setEditingPersonBio(person.bio);
+                        }}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border hover:border-[var(--accent)]"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                        aria-label="تعديل"
+                      >
+                        <PencilSimple size={15} weight="bold" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeletePerson(person)}
+                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/15"
+                        aria-label="حذف"
+                      >
+                        <Trash size={15} weight="bold" />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ===== TAB 4: CATEGORIES MANAGEMENT ===== */}
       {activeTab === 'categories' && (
         <div className="space-y-4">
           <form onSubmit={handleCreateCategory} className="flex flex-wrap gap-2">
@@ -994,8 +1293,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               type="text"
               value={newCategoryName}
               onChange={(e) => setNewCategoryName(e.target.value)}
-              placeholder="اسم تصنيف جديد (مثال: تصوير جوي)..."
-              className="h-11 flex-1 min-w-[220px] rounded-xl border px-4 text-sm outline-none focus:border-[var(--accent)]"
+              placeholder="اسم تصنيف جديد..."
+              className="h-11 min-w-[220px] flex-1 rounded-xl border px-4 text-sm outline-none focus:border-[var(--accent)]"
               style={{
                 backgroundColor: 'var(--bg-surface)',
                 borderColor: 'var(--border-subtle)',
@@ -1046,7 +1345,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   ) : (
                     <>
                       <h3 className="truncate font-display text-base font-extrabold">{cat.name}</h3>
-                      <p className="tabular-nums-ar mt-0.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+                      <p
+                        className="tabular-nums-ar mt-0.5 text-xs"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
                         {cat.albumCount} ألبومات • {cat.photoCount} صورة •{' '}
                         {formatCompactNumber(cat.totalViews)} مشاهدة
                       </p>
@@ -1082,7 +1384,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         </div>
       )}
 
-      {/* ===== TAB 4: TAGS MANAGEMENT ===== */}
+      {/* ===== TAB 5: TAGS MANAGEMENT ===== */}
       {activeTab === 'tags' && (
         <div className="space-y-4">
           <div
@@ -1102,104 +1404,98 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             />
           </div>
 
-          <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-            {filteredTags.map((t) => (
-              <div
-                key={t.tag}
-                className="flex items-center justify-between gap-2 rounded-xl border p-3"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {renamingTag === t.tag ? (
-                  <div className="flex flex-1 items-center gap-1.5">
-                    <input
-                      type="text"
-                      value={renamingTagValue}
-                      onChange={(e) => setRenamingTagValue(e.target.value)}
-                      className="h-8 w-full rounded-lg border px-2 text-xs outline-none focus:border-[var(--accent)]"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => handleRenameTag(t.tag)}
-                      className="h-8 cursor-pointer rounded-lg px-2.5 text-xs font-bold text-white"
-                      style={{ backgroundColor: 'var(--accent)' }}
-                    >
-                      حفظ
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <div className="min-w-0">
-                      <p className="truncate text-sm font-bold">#{t.tag}</p>
-                      <p className="tabular-nums-ar text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        مستخدم في {t.count} {t.count === 1 ? 'ألبوم' : 'ألبومات'}
-                      </p>
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setRenamingTag(t.tag);
-                          setRenamingTagValue(t.tag);
+          {filteredTags.length === 0 ? (
+            <div
+              className="rounded-2xl border p-10 text-center text-sm"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              لا توجد وسوم مسجلة بعد.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
+              {filteredTags.map((t) => (
+                <div
+                  key={t.tag}
+                  className="flex items-center justify-between gap-2 rounded-xl border p-3"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {renamingTag === t.tag ? (
+                    <div className="flex flex-1 items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={renamingTagValue}
+                        onChange={(e) => setRenamingTagValue(e.target.value)}
+                        className="h-8 w-full rounded-lg border px-2 text-xs outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          borderColor: 'var(--border-subtle)',
                         }}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border hover:border-[var(--accent)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                        aria-label="تعديل الوسم"
-                      >
-                        <PencilSimple size={13} weight="bold" />
-                      </button>
+                      />
                       <button
                         type="button"
-                        onClick={() => handleDeleteTag(t.tag)}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/15"
-                        aria-label="حذف الوسم"
+                        onClick={() => handleRenameTag(t.tag)}
+                        className="h-8 cursor-pointer rounded-lg px-2.5 text-xs font-bold text-white"
+                        style={{ backgroundColor: 'var(--accent)' }}
                       >
-                        <Trash size={13} weight="bold" />
+                        حفظ
                       </button>
                     </div>
-                  </>
-                )}
-              </div>
-            ))}
-          </div>
+                  ) : (
+                    <>
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-bold">#{t.tag}</p>
+                        <p
+                          className="tabular-nums-ar text-[11px]"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          مستخدم في {t.count} {t.count === 1 ? 'ألبوم' : 'ألبومات'}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRenamingTag(t.tag);
+                            setRenamingTagValue(t.tag);
+                          }}
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border hover:border-[var(--accent)]"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          aria-label="تعديل الوسم"
+                        >
+                          <PencilSimple size={13} weight="bold" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteTag(t.tag)}
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border border-rose-500/30 text-rose-500 hover:bg-rose-500/15"
+                          aria-label="حذف الوسم"
+                        >
+                          <Trash size={13} weight="bold" />
+                        </button>
+                      </div>
+                    </>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* ===== TAB 5: MEDIA LIBRARY ===== */}
+      {/* ===== TAB 6: MEDIA LIBRARY ===== */}
       {activeTab === 'media' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-1.5">
-              {(
-                [
-                  { id: 'all', label: 'الكل' },
-                  { id: 'upload', label: 'المرفوعات' },
-                  { id: 'curated', label: 'المكتبة الأساسية' },
-                ] as const
-              ).map((opt) => (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => setMediaFilter(opt.id)}
-                  className="cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-bold"
-                  style={{
-                    backgroundColor:
-                      mediaFilter === opt.id ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                    borderColor:
-                      mediaFilter === opt.id ? 'var(--accent)' : 'var(--border-subtle)',
-                    color: mediaFilter === opt.id ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+            <p className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              جميع الملفات المرفوعة في مجلد المرفوعات ({media.length})
+            </p>
 
             <div>
               <button
@@ -1222,43 +1518,63 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
-            {filteredMedia.map((item) => (
-              <div
-                key={item.url}
-                className="surface-card overflow-hidden rounded-2xl"
-              >
-                <div className="relative aspect-[4/3] bg-neutral-200 dark:bg-neutral-800">
-                  <img src={resolveAssetUrl(item.url)} alt={item.name} loading="lazy" className="h-full w-full object-cover" />
-                  <span
-                    className="absolute right-2 top-2 rounded-md px-2 py-0.5 text-[10px] font-bold text-white"
-                    style={{
-                      backgroundColor: item.inUse ? 'rgba(31, 122, 76, 0.85)' : 'rgba(0,0,0,0.65)',
-                    }}
-                  >
-                    {item.inUse ? 'مستخدمة' : 'غير مستخدمة'}
-                  </span>
-                </div>
-                <div className="space-y-2 p-3">
-                  <p className="truncate text-xs font-bold" dir="ltr" style={{ textAlign: 'right' }}>
-                    {item.name}
-                  </p>
-                  <div className="flex items-center justify-between text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    <span className="tabular-nums-ar">{formatBytes(item.sizeBytes)}</span>
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(resolveAssetUrl(item.url));
-                          onNotify('تم نسخ رابط الصورة');
-                        }}
-                        className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border hover:border-[var(--accent)]"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                        title="نسخ الرابط"
-                      >
-                        <Copy size={13} weight="bold" />
-                      </button>
-                      {item.source === 'upload' && (
+          {media.length === 0 ? (
+            <div
+              className="rounded-2xl border p-12 text-center text-sm"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              لا توجد صور مرفوعة بعد.
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+              {media.map((item) => (
+                <div key={item.url} className="surface-card overflow-hidden rounded-2xl">
+                  <div className="relative aspect-[4/3] bg-neutral-200 dark:bg-neutral-800">
+                    <img
+                      src={resolveAssetUrl(item.url)}
+                      alt={item.name}
+                      loading="lazy"
+                      className="h-full w-full object-cover"
+                    />
+                    <span
+                      className="absolute right-2 top-2 rounded-md px-2 py-0.5 text-[10px] font-bold text-white"
+                      style={{
+                        backgroundColor: item.inUse
+                          ? 'rgba(31, 122, 76, 0.85)'
+                          : 'rgba(0,0,0,0.65)',
+                      }}
+                    >
+                      {item.inUse ? 'مستخدمة' : 'غير مستخدمة'}
+                    </span>
+                  </div>
+                  <div className="space-y-2 p-3">
+                    <p className="truncate text-xs font-bold" dir="ltr" style={{ textAlign: 'right' }}>
+                      {item.name}
+                    </p>
+                    <div
+                      className="flex items-center justify-between text-[11px]"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span dir="ltr" className="tabular-nums-ar">
+                        {formatBytes(item.sizeBytes)}
+                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            navigator.clipboard?.writeText(resolveAssetUrl(item.url));
+                            onNotify('تم نسخ رابط الصورة');
+                          }}
+                          className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg border hover:border-[var(--accent)]"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="نسخ الرابط"
+                        >
+                          <Copy size={13} weight="bold" />
+                        </button>
                         <button
                           type="button"
                           onClick={() => handleDeleteMedia(item)}
@@ -1267,20 +1583,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         >
                           <Trash size={13} weight="bold" />
                         </button>
-                      )}
+                      </div>
                     </div>
                   </div>
                 </div>
-              </div>
-            ))}
-          </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 
-      {/* ===== TAB 6: SETTINGS & SECURITY ===== */}
+      {/* ===== TAB 7: SETTINGS & SECURITY ===== */}
       {activeTab === 'settings' && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-          {/* Site Settings */}
           <form
             onSubmit={handleSaveSettings}
             className="space-y-4 rounded-2xl border p-5 sm:p-6"
@@ -1333,7 +1648,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 id="set-desc"
                 rows={3}
                 value={settingsForm.siteDescription}
-                onChange={(e) => setSettingsForm((s) => ({ ...s, siteDescription: e.target.value }))}
+                onChange={(e) =>
+                  setSettingsForm((s) => ({ ...s, siteDescription: e.target.value }))
+                }
                 className="w-full rounded-xl border p-3 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -1364,18 +1681,18 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 />
               </div>
 
-              <div className="flex items-end pb-2">
-                <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-bold">
-                  <input
-                    type="checkbox"
-                    checked={settingsForm.allowPublicUploads}
-                    onChange={(e) =>
-                      setSettingsForm((s) => ({ ...s, allowPublicUploads: e.target.checked }))
-                    }
-                    className="h-4 w-4 accent-[var(--accent)]"
-                  />
-                  <span>السماح برفع الألبومات للزوار</span>
-                </label>
+              <div className="flex items-end pb-1">
+                <div
+                  className="inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-bold"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    borderColor: 'var(--accent)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  <ShieldCheck size={16} weight="fill" />
+                  <span>رفع الألبومات مقتصر على الإدارة فقط</span>
+                </div>
               </div>
             </div>
 
@@ -1390,7 +1707,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
           </form>
 
-          {/* Security & Diagnostics */}
           <div className="space-y-6">
             <form
               onSubmit={handleChangePassword}
@@ -1461,15 +1777,25 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <h3 className="font-display text-sm font-extrabold">معلومات النظام والتخزين</h3>
                 <p style={{ color: 'var(--text-secondary)' }}>
                   حجم قاعدة البيانات:{' '}
-                  <strong className="tabular-nums-ar">{formatBytes(overview.storage.dbSizeBytes)}</strong>
+                  <strong dir="ltr" className="tabular-nums-ar inline-block">
+                    {formatBytes(overview.storage.dbSizeBytes)}
+                  </strong>
                 </p>
                 <p style={{ color: 'var(--text-secondary)' }}>
                   ملفات المرفوعات:{' '}
                   <strong className="tabular-nums-ar">
-                    {overview.storage.uploadFilesCount} ملف ({formatBytes(overview.storage.uploadBytes)})
+                    {overview.storage.uploadFilesCount} ملف (
+                    <span dir="ltr" className="inline-block">
+                      {formatBytes(overview.storage.uploadBytes)}
+                    </span>
+                    )
                   </strong>
                 </p>
-                <p className="truncate" dir="ltr" style={{ color: 'var(--text-muted)', textAlign: 'right' }}>
+                <p
+                  className="truncate"
+                  dir="ltr"
+                  style={{ color: 'var(--text-muted)', textAlign: 'right' }}
+                >
                   {overview.storage.dbPath}
                 </p>
               </div>
@@ -1483,6 +1809,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <AlbumEditorModal
           album={editingAlbum}
           categories={categories.map((c) => c.name)}
+          existingPeople={people.map((p) => p.name)}
           onClose={() => setEditingAlbum(null)}
           onSaved={() => {
             setEditingAlbum(null);

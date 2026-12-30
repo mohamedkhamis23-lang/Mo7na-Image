@@ -1,5 +1,5 @@
 import { db } from './db';
-import type { GalleryAlbum, PhotoItem, SortMode } from '../src/types';
+import type { GalleryAlbum, PersonSummary, PhotoItem, SortMode } from '../src/types';
 
 interface AlbumRow {
   id: string;
@@ -8,9 +8,6 @@ interface AlbumRow {
   description: string;
   cover_image: string;
   category: string;
-  creator_name: string;
-  creator_handle: string;
-  creator_verified: number;
   views: number;
   likes: number;
   rating: number;
@@ -36,6 +33,32 @@ interface TagRow {
   tag: string;
 }
 
+interface AlbumPersonRow {
+  album_id: string;
+  name: string;
+}
+
+function syncAlbumPeople(albumId: string, peopleNames: string[]): void {
+  db.prepare('DELETE FROM album_people WHERE album_id = ?').run(albumId);
+  const insertPerson = db.prepare('INSERT OR IGNORE INTO people (name) VALUES (?)');
+  const findPerson = db.prepare('SELECT id FROM people WHERE name = ?');
+  const linkPerson = db.prepare(
+    'INSERT OR IGNORE INTO album_people (album_id, person_id) VALUES (?, ?)'
+  );
+
+  const uniqueNames = Array.from(
+    new Set(peopleNames.map((n) => n.trim().replace(/^@+/, '')).filter(Boolean))
+  );
+
+  for (const name of uniqueNames) {
+    insertPerson.run(name);
+    const person = findPerson.get(name) as unknown as { id: number } | undefined;
+    if (person) {
+      linkPerson.run(albumId, person.id);
+    }
+  }
+}
+
 function hydrateAlbums(rows: AlbumRow[]): GalleryAlbum[] {
   if (rows.length === 0) return [];
 
@@ -54,6 +77,16 @@ function hydrateAlbums(rows: AlbumRow[]): GalleryAlbum[] {
   const tagRows = db
     .prepare(`SELECT album_id, tag FROM album_tags WHERE album_id IN (${placeholders})`)
     .all(...ids) as unknown as TagRow[];
+
+  const personRows = db
+    .prepare(
+      `SELECT ap.album_id, p.name
+       FROM album_people ap
+       INNER JOIN people p ON p.id = ap.person_id
+       WHERE ap.album_id IN (${placeholders})
+       ORDER BY p.name ASC`
+    )
+    .all(...ids) as unknown as AlbumPersonRow[];
 
   const photosByAlbum = new Map<string, PhotoItem[]>();
   for (const p of photoRows) {
@@ -78,6 +111,13 @@ function hydrateAlbums(rows: AlbumRow[]): GalleryAlbum[] {
     tagsByAlbum.set(t.album_id, list);
   }
 
+  const peopleByAlbum = new Map<string, string[]>();
+  for (const row of personRows) {
+    const list = peopleByAlbum.get(row.album_id) ?? [];
+    list.push(row.name);
+    peopleByAlbum.set(row.album_id, list);
+  }
+
   return rows.map((r) => ({
     id: r.id,
     slug: r.slug,
@@ -86,11 +126,7 @@ function hydrateAlbums(rows: AlbumRow[]): GalleryAlbum[] {
     coverImage: r.cover_image,
     category: r.category,
     tags: tagsByAlbum.get(r.id) ?? [],
-    creator: {
-      name: r.creator_name,
-      handle: r.creator_handle,
-      verified: Boolean(r.creator_verified),
-    },
+    people: peopleByAlbum.get(r.id) ?? [],
     views: r.views,
     likes: r.likes,
     rating: r.rating,
@@ -105,7 +141,7 @@ export interface ListAlbumsParams {
   q?: string;
   category?: string;
   tag?: string;
-  creator?: string;
+  person?: string;
   sort?: SortMode;
 }
 
@@ -118,9 +154,15 @@ export function listAlbums(params: ListAlbumsParams = {}): GalleryAlbum[] {
     bindings.push(params.category);
   }
 
-  if (params.creator) {
-    where.push('a.creator_name = ?');
-    bindings.push(params.creator);
+  if (params.person) {
+    where.push(
+      `EXISTS (
+        SELECT 1 FROM album_people ap
+        INNER JOIN people p ON p.id = ap.person_id
+        WHERE ap.album_id = a.id AND p.name = ?
+      )`
+    );
+    bindings.push(params.person);
   }
 
   if (params.tag) {
@@ -134,8 +176,12 @@ export function listAlbums(params: ListAlbumsParams = {}): GalleryAlbum[] {
       a.title LIKE ? OR
       a.description LIKE ? OR
       a.category LIKE ? OR
-      a.creator_name LIKE ? OR
-      EXISTS (SELECT 1 FROM album_tags t WHERE t.album_id = a.id AND t.tag LIKE ?)
+      EXISTS (SELECT 1 FROM album_tags t WHERE t.album_id = a.id AND t.tag LIKE ?) OR
+      EXISTS (
+        SELECT 1 FROM album_people ap
+        INNER JOIN people p ON p.id = ap.person_id
+        WHERE ap.album_id = a.id AND p.name LIKE ?
+      )
     )`);
     bindings.push(pattern, pattern, pattern, pattern, pattern);
   }
@@ -182,7 +228,6 @@ export function getAlbumBySlug(
 
   const [album] = hydrateAlbums([row]);
 
-  // Compute related albums by matching category & shared tags
   const otherRows = db
     .prepare('SELECT * FROM albums WHERE id != ? ORDER BY views DESC')
     .all(row.id) as unknown as AlbumRow[];
@@ -192,6 +237,9 @@ export function getAlbumBySlug(
     .map((candidate) => {
       let score = 0;
       if (candidate.category === album.category) score += 3;
+      for (const person of candidate.people) {
+        if (album.people.includes(person)) score += 4;
+      }
       for (const tag of candidate.tags) {
         if (album.tags.includes(tag)) score += 2;
       }
@@ -208,8 +256,9 @@ export interface CreateAlbumInput {
   title: string;
   description: string;
   category: string;
-  creatorName: string;
+  people: string[];
   tags: string[];
+  featured?: boolean;
   photos: {
     src: string;
     caption: string;
@@ -221,19 +270,14 @@ export interface CreateAlbumInput {
 
 export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
   const now = Date.now();
-  const id = `usr-${now}-${Math.random().toString(36).slice(2, 6)}`;
+  const id = `alb-${now}-${Math.random().toString(36).slice(2, 6)}`;
   const slug = `album-${now}`;
   const publishedAt = new Date().toISOString().slice(0, 10);
-  const creatorName = input.creatorName.trim() || 'مصور ضيف';
-  const creatorHandle = `@${creatorName
-    .toLowerCase()
-    .replace(/\s+/g, '_')
-    .replace(/[^\w\u0600-\u06FF]/g, '')
-    .slice(0, 20) || 'creator'}`;
 
   const coverImage = input.photos[0].src;
-  const cleanTags = Array.from(new Set(input.tags.map((t) => t.trim()).filter(Boolean)));
-  const finalTags = cleanTags.length > 0 ? cleanTags : [input.category.split(' ')[0], 'جديد'];
+  const cleanTags = Array.from(
+    new Set(input.tags.map((t) => t.trim().replace(/^#+/, '')).filter(Boolean))
+  );
 
   db.exec('BEGIN');
   try {
@@ -242,18 +286,21 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
         id, slug, title, description, cover_image, category,
         creator_name, creator_handle, creator_verified,
         views, likes, rating, published_at, featured, is_user_created
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, 1, 1, 100, ?, 0, 1)`
+      ) VALUES (?, ?, ?, ?, ?, ?, '', '', 0, 0, 0, 100, ?, ?, 1)`
     ).run(
       id,
       slug,
       input.title.trim(),
-      input.description.trim() ||
-        `ألبوم صور مخصص بعنوان «${input.title.trim()}» يضم ${input.photos.length} صور.`,
+      input.description.trim(),
       coverImage,
       input.category,
-      creatorName,
-      creatorHandle,
-      publishedAt
+      publishedAt,
+      input.featured ? 1 : 0
+    );
+
+    // Ensure category exists in categories table
+    db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)').run(
+      input.category
     );
 
     const insertPhoto = db.prepare(
@@ -267,19 +314,23 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
         `${id}-p${idx + 1}`,
         id,
         photo.src,
-        photo.caption || `${input.title.trim()} — لقطة ${idx + 1}`,
+        photo.caption || `${input.title.trim()} — ${idx + 1}`,
         photo.width ?? 1600,
         photo.height ?? 2000,
         'portrait',
         null,
-        photo.location ?? 'مجموعة مرفوعة',
+        photo.location ?? null,
         idx
       );
     });
 
     const insertTag = db.prepare('INSERT OR IGNORE INTO album_tags (album_id, tag) VALUES (?, ?)');
-    for (const tag of finalTags) {
+    for (const tag of cleanTags) {
       insertTag.run(id, tag);
+    }
+
+    if (input.people.length > 0) {
+      syncAlbumPeople(id, input.people);
     }
 
     db.exec('COMMIT');
@@ -343,14 +394,111 @@ export function getPopularTags(): { tag: string; count: number }[] {
     .all() as unknown as { tag: string; count: number }[];
 }
 
-export function getStats(): { albums: number; photos: number; tags: number } {
+export function getStats(): { albums: number; photos: number; tags: number; people: number } {
   const albums = (db.prepare('SELECT COUNT(*) as c FROM albums').get() as { c: number }).c;
   const photos = (db.prepare('SELECT COUNT(*) as c FROM photos').get() as { c: number }).c;
   const tags = (db.prepare('SELECT COUNT(DISTINCT tag) as c FROM album_tags').get() as { c: number })
     .c;
-  return { albums, photos, tags };
+  const people = (db.prepare('SELECT COUNT(*) as c FROM people').get() as { c: number }).c;
+  return { albums, photos, tags, people };
 }
 
+// ===== People / Models / Actors =====
+export function listPeople(): PersonSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT
+        p.id,
+        p.name,
+        p.bio,
+        p.avatar,
+        COUNT(DISTINCT a.id) as albumCount,
+        (SELECT COUNT(*) FROM photos ph INNER JOIN album_people ap2 ON ap2.album_id = ph.album_id WHERE ap2.person_id = p.id) as photoCount,
+        COALESCE(SUM(a.views), 0) as totalViews,
+        COALESCE(ROUND(AVG(a.rating)), 100) as avgRating
+       FROM people p
+       LEFT JOIN album_people ap ON ap.person_id = p.id
+       LEFT JOIN albums a ON a.id = ap.album_id
+       GROUP BY p.id, p.name, p.bio, p.avatar
+       ORDER BY albumCount DESC, totalViews DESC, p.name ASC`
+    )
+    .all() as unknown as {
+    id: number;
+    name: string;
+    bio: string;
+    avatar: string;
+    albumCount: number;
+    photoCount: number;
+    totalViews: number;
+    avgRating: number;
+  }[];
+
+  const sampleStmt = db.prepare(
+    `SELECT a.cover_image as coverImage
+     FROM albums a
+     INNER JOIN album_people ap ON ap.album_id = a.id
+     WHERE ap.person_id = ?
+     ORDER BY a.views DESC, a.created_at DESC
+     LIMIT 3`
+  );
+
+  return rows.map((r) => {
+    const covers = (sampleStmt.all(r.id) as unknown as { coverImage: string }[]).map(
+      (x) => x.coverImage
+    );
+    return {
+      id: r.id,
+      name: r.name,
+      bio: r.bio || '',
+      avatar: r.avatar || covers[0] || '',
+      albumCount: r.albumCount,
+      photoCount: r.photoCount,
+      totalViews: r.totalViews,
+      avgRating: r.avgRating,
+      samples: covers,
+    };
+  });
+}
+
+export function createPerson(name: string, bio = '', avatar = ''): PersonSummary {
+  const trimmed = name.trim();
+  db.prepare('INSERT INTO people (name, bio, avatar) VALUES (?, ?, ?)').run(
+    trimmed,
+    bio.trim(),
+    avatar.trim()
+  );
+  return listPeople().find((p) => p.name === trimmed)!;
+}
+
+export function updatePerson(
+  id: number,
+  input: { name?: string; bio?: string; avatar?: string }
+): PersonSummary | null {
+  const existing = db
+    .prepare('SELECT id, name, bio, avatar FROM people WHERE id = ?')
+    .get(id) as unknown as { id: number; name: string; bio: string; avatar: string } | undefined;
+  if (!existing) return null;
+
+  const nextName =
+    typeof input.name === 'string' && input.name.trim() ? input.name.trim() : existing.name;
+  const nextBio = typeof input.bio === 'string' ? input.bio.trim() : existing.bio;
+  const nextAvatar = typeof input.avatar === 'string' ? input.avatar.trim() : existing.avatar;
+
+  db.prepare('UPDATE people SET name = ?, bio = ?, avatar = ? WHERE id = ?').run(
+    nextName,
+    nextBio,
+    nextAvatar,
+    id
+  );
+  return listPeople().find((p) => p.id === id) ?? null;
+}
+
+export function deletePerson(id: number): boolean {
+  const info = db.prepare('DELETE FROM people WHERE id = ?').run(id);
+  return Number(info.changes || 0) > 0;
+}
+
+// ===== Categories =====
 export interface CategorySummary {
   id: number;
   name: string;
@@ -464,8 +612,7 @@ export interface UpdateAlbumInput {
   title?: string;
   description?: string;
   category?: string;
-  creatorName?: string;
-  creatorVerified?: boolean;
+  people?: string[];
   tags?: string[];
   featured?: boolean;
   rating?: number;
@@ -478,20 +625,14 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
     | undefined;
   if (!existing) return null;
 
-  const title = typeof input.title === 'string' && input.title.trim() ? input.title.trim() : existing.title;
-  const description = typeof input.description === 'string' ? input.description.trim() : existing.description;
+  const title =
+    typeof input.title === 'string' && input.title.trim() ? input.title.trim() : existing.title;
+  const description =
+    typeof input.description === 'string' ? input.description.trim() : existing.description;
   const category =
-    typeof input.category === 'string' && input.category.trim() ? input.category.trim() : existing.category;
-  const creatorName =
-    typeof input.creatorName === 'string' && input.creatorName.trim()
-      ? input.creatorName.trim()
-      : existing.creator_name;
-  const creatorVerified =
-    typeof input.creatorVerified === 'boolean'
-      ? input.creatorVerified
-        ? 1
-        : 0
-      : existing.creator_verified;
+    typeof input.category === 'string' && input.category.trim()
+      ? input.category.trim()
+      : existing.category;
   const featured =
     typeof input.featured === 'boolean' ? (input.featured ? 1 : 0) : existing.featured;
   const rating =
@@ -507,12 +648,10 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
   try {
     db.prepare(
       `UPDATE albums
-       SET title = ?, description = ?, category = ?, creator_name = ?,
-           creator_verified = ?, featured = ?, rating = ?, cover_image = ?
+       SET title = ?, description = ?, category = ?, featured = ?, rating = ?, cover_image = ?
        WHERE id = ?`
-    ).run(title, description, category, creatorName, creatorVerified, featured, rating, coverImage, id);
+    ).run(title, description, category, featured, rating, coverImage, id);
 
-    // Ensure category exists in categories table
     db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)').run(category);
 
     if (Array.isArray(input.tags)) {
@@ -522,6 +661,10 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
         const clean = rawTag.trim().replace(/^#+/, '');
         if (clean) insertTag.run(id, clean);
       }
+    }
+
+    if (Array.isArray(input.people)) {
+      syncAlbumPeople(id, input.people);
     }
 
     db.exec('COMMIT');
@@ -563,8 +706,8 @@ export function addPhotosToAlbum(
         `${albumId}-add-${now}-${idx}`,
         albumId,
         p.src,
-        p.caption || `${existing.title} — لقطة ${maxSort + idx + 2}`,
-        p.location || 'مجموعة مرفوعة',
+        p.caption || `${existing.title} — ${maxSort + idx + 2}`,
+        p.location || null,
         maxSort + idx + 1
       );
     });
@@ -597,8 +740,9 @@ export function deletePhotoFromAlbum(
 
   db.prepare('DELETE FROM photos WHERE id = ?').run(photoId);
 
-  // If deleted photo was cover_image, promote the first remaining photo
-  const albumRow = db.prepare('SELECT * FROM albums WHERE id = ?').get(albumId) as unknown as AlbumRow;
+  const albumRow = db
+    .prepare('SELECT * FROM albums WHERE id = ?')
+    .get(albumId) as unknown as AlbumRow;
   if (albumRow.cover_image === photo.src) {
     const first = db
       .prepare('SELECT src FROM photos WHERE album_id = ? ORDER BY sort_order ASC LIMIT 1')
@@ -624,15 +768,15 @@ export function getAdminOverview() {
         (SELECT COALESCE(SUM(views), 0) FROM albums) as totalViews,
         (SELECT COALESCE(SUM(likes), 0) FROM albums) as totalLikes,
         (SELECT COUNT(*) FROM albums WHERE featured = 1) as featuredAlbums,
-        (SELECT COUNT(*) FROM albums WHERE is_user_created = 1) as uploadedAlbums,
         (SELECT COUNT(*) FROM categories) as totalCategories,
+        (SELECT COUNT(*) FROM people) as totalPeople,
         (SELECT COUNT(DISTINCT tag) FROM album_tags) as totalTags`
     )
     .get() as Record<string, number>;
 
   const topAlbums = db
     .prepare(
-      `SELECT id, slug, title, cover_image as coverImage, category, creator_name as creatorName,
+      `SELECT id, slug, title, cover_image as coverImage, category,
               views, likes, rating, featured, published_at as publishedAt,
               (SELECT COUNT(*) FROM photos p WHERE p.album_id = albums.id) as photoCount
        FROM albums

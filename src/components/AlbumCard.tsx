@@ -1,11 +1,5 @@
 import React, { useState } from 'react';
-import {
-  Images,
-  Heart,
-  ThumbsUp,
-  Eye,
-  SealCheck,
-} from '@phosphor-icons/react';
+import { Images, Heart, ThumbsUp, Eye, User } from '@phosphor-icons/react';
 import { GalleryAlbum, ViewMode } from '../types';
 import { formatCompactNumber } from '../utils/format';
 import { resolveAssetUrl } from '../utils/paths';
@@ -17,7 +11,7 @@ interface AlbumCardProps {
   onToggleFavorite: (albumId: string) => void;
   onOpenAlbum: (album: GalleryAlbum) => void;
   onSelectTag: (tag: string) => void;
-  onSelectCreator: (creatorName: string) => void;
+  onSelectPerson: (personName: string) => void;
 }
 
 export const AlbumCard: React.FC<AlbumCardProps> = ({
@@ -27,7 +21,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
   onToggleFavorite,
   onOpenAlbum,
   onSelectTag,
-  onSelectCreator,
+  onSelectPerson,
 }) => {
   const [previewIdx, setPreviewIdx] = useState(0);
   const previewPhotos = album.photos.slice(0, 4);
@@ -117,7 +111,6 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
             </span>
           </div>
 
-          {/* Interactive Hover Scrub Indicator (Preview photos inside album) */}
           {previewPhotos.length > 1 && (
             <div
               className="grid gap-1 opacity-0 transition-opacity duration-200 group-hover:opacity-100"
@@ -155,7 +148,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
             {album.title}
           </h3>
 
-          {!isDense && (
+          {!isDense && album.description && (
             <p
               className="mt-1.5 line-clamp-2 text-xs leading-relaxed"
               style={{ color: 'var(--text-secondary)' }}
@@ -166,25 +159,25 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
         </div>
 
         <div className="mt-3 space-y-2">
-          {/* Creator Row */}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <button
-              type="button"
-              onClick={() => onSelectCreator(album.creator.name)}
-              className="inline-flex min-w-0 cursor-pointer items-center gap-1 font-medium transition-colors hover:text-[var(--accent-text)]"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              <span className="truncate">{album.creator.name}</span>
-              {album.creator.verified && (
-                <SealCheck
-                  size={14}
-                  weight="fill"
-                  className="shrink-0"
-                  style={{ color: 'var(--accent)' }}
-                  aria-label="مصور موثق"
-                />
-              )}
-            </button>
+          {/* People / Models + Category Row */}
+          <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
+            <div className="flex min-w-0 flex-wrap items-center gap-1">
+              {album.people.slice(0, isDense ? 2 : 3).map((person) => (
+                <button
+                  key={person}
+                  type="button"
+                  onClick={() => onSelectPerson(person)}
+                  className="inline-flex max-w-[140px] cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:text-[var(--accent-text)]"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  <User size={11} weight="bold" className="shrink-0" aria-hidden="true" />
+                  <span className="truncate">{person}</span>
+                </button>
+              ))}
+            </div>
 
             <span
               className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
@@ -197,23 +190,25 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
             </span>
           </div>
 
-          {/* Top 2 Tags */}
-          <div className="flex flex-wrap gap-1">
-            {album.tags.slice(0, isDense ? 2 : 3).map((tag) => (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => onSelectTag(tag)}
-                className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--accent-text)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  color: 'var(--text-muted)',
-                }}
-              >
-                #{tag}
-              </button>
-            ))}
-          </div>
+          {/* Top Tags */}
+          {album.tags.length > 0 && (
+            <div className="flex flex-wrap gap-1">
+              {album.tags.slice(0, isDense ? 2 : 3).map((tag) => (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => onSelectTag(tag)}
+                  className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--accent-text)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  #{tag}
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </article>

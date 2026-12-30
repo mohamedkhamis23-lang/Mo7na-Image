@@ -8,22 +8,24 @@ import {
   Play,
   Images,
   DownloadSimple,
-  SealCheck,
   CalendarBlank,
   Tag,
   MagnifyingGlassPlus,
   Check,
   MapPin,
   Trash,
+  Users,
 } from '@phosphor-icons/react';
 import { GalleryAlbum, PhotoItem } from '../types';
 import { formatArabicDate, formatCompactNumber } from '../utils/format';
 import { resolveAssetUrl } from '../utils/paths';
 import { AlbumCard } from './AlbumCard';
+import { NativeBannerAd } from './NativeBannerAd';
 
 interface AlbumDetailViewProps {
   album: GalleryAlbum;
   relatedAlbums: GalleryAlbum[];
+  isAdminLoggedIn: boolean;
   isFavorite: boolean;
   isLiked: boolean;
   favoritePhotoIds: Set<string>;
@@ -36,7 +38,7 @@ interface AlbumDetailViewProps {
   onSelectAlbum: (album: GalleryAlbum) => void;
   onSelectCategory: (cat: string) => void;
   onSelectTag: (tag: string) => void;
-  onSelectCreator: (creatorName: string) => void;
+  onSelectPerson: (personName: string) => void;
   favoriteAlbumIds: Set<string>;
   onShowToast: (msg: string) => void;
 }
@@ -44,6 +46,7 @@ interface AlbumDetailViewProps {
 export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   album,
   relatedAlbums,
+  isAdminLoggedIn,
   isFavorite,
   isLiked,
   favoritePhotoIds,
@@ -56,7 +59,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   onSelectAlbum,
   onSelectCategory,
   onSelectTag,
-  onSelectCreator,
+  onSelectPerson,
   favoriteAlbumIds,
   onShowToast,
 }) => {
@@ -112,7 +115,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
             {album.category}
           </button>
           <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span className="truncate font-bold max-w-[240px] sm:max-w-md">{album.title}</span>
+          <span className="max-w-[240px] truncate font-bold sm:max-w-md">{album.title}</span>
         </div>
 
         <button
@@ -136,7 +139,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
         }}
       >
         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
-          <div className="space-y-3 max-w-3xl">
+          <div className="max-w-3xl space-y-3">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -172,41 +175,17 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               {album.title}
             </h1>
 
-            <p
-              className="text-sm leading-relaxed sm:text-base"
-              style={{ color: 'var(--text-secondary)' }}
-            >
-              {album.description}
-            </p>
-
-            {/* Creator & Stats Meta */}
-            <div className="flex flex-wrap items-center gap-4 pt-1 text-sm">
-              <button
-                type="button"
-                onClick={() => onSelectCreator(album.creator.name)}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-1.5 transition-colors hover:border-[var(--accent)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+            {album.description && (
+              <p
+                className="text-sm leading-relaxed sm:text-base"
+                style={{ color: 'var(--text-secondary)' }}
               >
-                <span
-                  className="flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold text-white"
-                  style={{ backgroundColor: 'var(--accent)' }}
-                >
-                  {album.creator.name.charAt(0)}
-                </span>
-                <span className="font-bold">{album.creator.name}</span>
-                {album.creator.verified && (
-                  <SealCheck
-                    size={16}
-                    weight="fill"
-                    style={{ color: 'var(--accent)' }}
-                    aria-label="مصور موثق"
-                  />
-                )}
-              </button>
+                {album.description}
+              </p>
+            )}
 
+            {/* Stats & Featured People */}
+            <div className="flex flex-wrap items-center gap-4 pt-1 text-sm">
               <div
                 className="flex items-center gap-4 text-xs font-semibold sm:text-sm"
                 style={{ color: 'var(--text-muted)' }}
@@ -252,7 +231,9 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               onClick={() => onToggleFavoriteAlbum(album.id)}
               className="inline-flex cursor-pointer items-center gap-2 rounded-xl border px-4 py-2.5 text-sm font-bold transition-all"
               style={{
-                backgroundColor: isFavorite ? 'rgba(244, 63, 94, 0.12)' : 'var(--bg-surface-muted)',
+                backgroundColor: isFavorite
+                  ? 'rgba(244, 63, 94, 0.12)'
+                  : 'var(--bg-surface-muted)',
                 borderColor: isFavorite ? 'rgb(244, 63, 94)' : 'var(--border-subtle)',
                 color: isFavorite ? 'rgb(225, 29, 72)' : 'var(--text-primary)',
               }}
@@ -275,7 +256,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               <span>{copied ? 'تم النسخ' : 'مشاركة'}</span>
             </button>
 
-            {album.isUserCreated && onDeleteAlbum && (
+            {isAdminLoggedIn && onDeleteAlbum && (
               <button
                 type="button"
                 onClick={() => {
@@ -292,34 +273,67 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           </div>
         </div>
 
-        {/* Album Tags Row */}
-        <div
-          className="mt-5 flex flex-wrap items-center gap-2 border-t pt-4"
-          style={{ borderColor: 'var(--border-subtle)' }}
-        >
-          <span
-            className="inline-flex items-center gap-1 text-xs font-bold"
-            style={{ color: 'var(--text-muted)' }}
+        {/* People / Models & Tags Rows */}
+        {(album.people.length > 0 || album.tags.length > 0) && (
+          <div
+            className="mt-5 space-y-3 border-t pt-4"
+            style={{ borderColor: 'var(--border-subtle)' }}
           >
-            <Tag size={14} weight="duotone" aria-hidden="true" />
-            الوسوم المرتبطة:
-          </span>
-          {album.tags.map((tag) => (
-            <button
-              key={tag}
-              type="button"
-              onClick={() => onSelectTag(tag)}
-              className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              #{tag}
-            </button>
-          ))}
-        </div>
+            {album.people.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-bold"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Users size={14} weight="duotone" aria-hidden="true" />
+                  الشخصيات / الموديلز:
+                </span>
+                {album.people.map((person) => (
+                  <button
+                    key={person}
+                    type="button"
+                    onClick={() => onSelectPerson(person)}
+                    className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold transition-colors hover:opacity-90"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    <span>{person}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {album.tags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2">
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-bold"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  <Tag size={14} weight="duotone" aria-hidden="true" />
+                  الوسوم المرتبطة:
+                </span>
+                {album.tags.map((tag) => (
+                  <button
+                    key={tag}
+                    type="button"
+                    onClick={() => onSelectTag(tag)}
+                    className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    #{tag}
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* High-Density Gallery Photo Grid */}
@@ -401,7 +415,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                   </div>
                 </div>
 
-                {/* Subtle Always-Visible Index Pill on Touch/Mobile */}
+                {/* Subtle Always-Visible Index Pill */}
                 <span className="tabular-nums-ar pointer-events-none absolute right-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs group-hover:opacity-0">
                   {index + 1}
                 </span>
@@ -417,6 +431,11 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           })}
         </div>
       </section>
+
+      {/* Native Banner Ad */}
+      <div className="pt-2">
+        <NativeBannerAd />
+      </div>
 
       {/* Related Albums Section */}
       {relatedAlbums.length > 0 && (
@@ -443,7 +462,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 onToggleFavorite={onToggleFavoriteAlbum}
                 onOpenAlbum={onSelectAlbum}
                 onSelectTag={onSelectTag}
-                onSelectCreator={onSelectCreator}
+                onSelectPerson={onSelectPerson}
               />
             ))}
           </div>

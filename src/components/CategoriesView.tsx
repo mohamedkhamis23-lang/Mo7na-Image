@@ -20,7 +20,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
       <div className="space-y-1.5">
         <h1 className="font-display text-2xl font-extrabold sm:text-3xl">تصفح حسب التصنيف</h1>
         <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
-          مجموعات مصنفة بعناية تغطي العمارة العربية والطبيعة والبورتريه والفنون المعاصرة.
+          تصفح الألبومات والصور المصنفة حسب الأقسام الرئيسية.
         </p>
       </div>
 

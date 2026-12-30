@@ -24,8 +24,8 @@ interface FilterBarProps {
   popularTags: string[];
   selectedTag: string | null;
   onSelectTag: (tag: string | null) => void;
-  selectedCreator: string | null;
-  onClearCreator: () => void;
+  selectedPerson: string | null;
+  onClearPerson: () => void;
   searchQuery: string;
   onClearSearch: () => void;
   totalCount: number;
@@ -49,8 +49,8 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   popularTags,
   selectedTag,
   onSelectTag,
-  selectedCreator,
-  onClearCreator,
+  selectedPerson,
+  onClearPerson,
   searchQuery,
   onClearSearch,
   totalCount,
@@ -58,7 +58,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   const [tagsExpanded, setTagsExpanded] = useState(false);
 
   const hasActiveFilters = Boolean(
-    selectedCategory || selectedTag || selectedCreator || searchQuery.trim()
+    selectedCategory || selectedTag || selectedPerson || searchQuery.trim()
   );
 
   const visibleTags = tagsExpanded ? popularTags : popularTags.slice(0, 12);
@@ -101,63 +101,65 @@ export const FilterBar: React.FC<FilterBarProps> = ({
       </div>
 
       {/* Popular Tags Strip (Gallery Aggregator Style) */}
-      <div
-        className="rounded-2xl border px-3.5 py-2.5"
-        style={{
-          backgroundColor: 'var(--bg-surface)',
-          borderColor: 'var(--border-subtle)',
-        }}
-      >
-        <div className="flex flex-wrap items-center gap-1.5">
-          <span
-            className="ml-1 inline-flex items-center gap-1 text-xs font-bold"
-            style={{ color: 'var(--text-muted)' }}
-          >
-            <Tag size={14} weight="duotone" aria-hidden="true" />
-            الوسوم:
-          </span>
-
-          {visibleTags.map((tag) => {
-            const active = selectedTag === tag;
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => onSelectTag(active ? null : tag)}
-                className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors"
-                style={{
-                  backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                  color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
-                  boxShadow: active ? 'inset 0 0 0 1px var(--accent)' : 'none',
-                }}
-              >
-                #{tag}
-              </button>
-            );
-          })}
-
-          {popularTags.length > 12 && (
-            <button
-              type="button"
-              onClick={() => setTagsExpanded((v) => !v)}
-              className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors hover:underline"
-              style={{ color: 'var(--accent-text)' }}
+      {popularTags.length > 0 && (
+        <div
+          className="rounded-2xl border px-3.5 py-2.5"
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span
+              className="ml-1 inline-flex items-center gap-1 text-xs font-bold"
+              style={{ color: 'var(--text-muted)' }}
             >
-              {tagsExpanded ? (
-                <>
-                  <span>عرض أقل</span>
-                  <CaretUp size={13} weight="bold" aria-hidden="true" />
-                </>
-              ) : (
-                <>
-                  <span>+{popularTags.length - 12} وسم</span>
-                  <CaretDown size={13} weight="bold" aria-hidden="true" />
-                </>
-              )}
-            </button>
-          )}
+              <Tag size={14} weight="duotone" aria-hidden="true" />
+              الوسوم:
+            </span>
+
+            {visibleTags.map((tag) => {
+              const active = selectedTag === tag;
+              return (
+                <button
+                  key={tag}
+                  type="button"
+                  onClick={() => onSelectTag(active ? null : tag)}
+                  className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                    color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                    boxShadow: active ? 'inset 0 0 0 1px var(--accent)' : 'none',
+                  }}
+                >
+                  #{tag}
+                </button>
+              );
+            })}
+
+            {popularTags.length > 12 && (
+              <button
+                type="button"
+                onClick={() => setTagsExpanded((v) => !v)}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-bold transition-colors hover:underline"
+                style={{ color: 'var(--accent-text)' }}
+              >
+                {tagsExpanded ? (
+                  <>
+                    <span>عرض أقل</span>
+                    <CaretUp size={13} weight="bold" aria-hidden="true" />
+                  </>
+                ) : (
+                  <>
+                    <span>+{popularTags.length - 12} وسم</span>
+                    <CaretDown size={13} weight="bold" aria-hidden="true" />
+                  </>
+                )}
+              </button>
+            )}
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Sort Bar + Density Switcher + Active Filter Chips */}
       <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
@@ -264,14 +266,14 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             </button>
           )}
 
-          {selectedCreator && (
+          {selectedPerson && (
             <button
               type="button"
-              onClick={onClearCreator}
+              onClick={onClearPerson}
               className="inline-flex cursor-pointer items-center gap-1 rounded-full px-3 py-1 font-semibold"
               style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-text)' }}
             >
-              <span>المصور: {selectedCreator}</span>
+              <span>الشخصية: {selectedPerson}</span>
               <X size={12} weight="bold" />
             </button>
           )}
@@ -293,7 +295,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             onClick={() => {
               onSelectCategory(null);
               onSelectTag(null);
-              onClearCreator();
+              onClearPerson();
               onClearSearch();
             }}
             className="cursor-pointer font-bold underline underline-offset-2"

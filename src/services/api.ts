@@ -1,4 +1,4 @@
-import type { GalleryAlbum, SortMode } from '../types';
+import type { GalleryAlbum, PersonSummary, SortMode } from '../types';
 import type { SiteSettings } from './adminApi';
 import { withBase } from '../utils/paths';
 
@@ -22,6 +22,7 @@ export interface AlbumsResponse {
     albums: number;
     photos: number;
     tags: number;
+    people: number;
   };
 }
 
@@ -34,14 +35,14 @@ export async function fetchAlbums(params?: {
   q?: string;
   category?: string | null;
   tag?: string | null;
-  creator?: string | null;
+  person?: string | null;
   sort?: SortMode;
 }): Promise<AlbumsResponse> {
   const qs = new URLSearchParams();
   if (params?.q?.trim()) qs.set('q', params.q.trim());
   if (params?.category) qs.set('category', params.category);
   if (params?.tag) qs.set('tag', params.tag);
-  if (params?.creator) qs.set('creator', params.creator);
+  if (params?.person) qs.set('person', params.person);
   if (params?.sort) qs.set('sort', params.sort);
 
   const query = qs.toString();
@@ -60,36 +61,12 @@ export async function fetchAlbumBySlug(slug: string): Promise<AlbumDetailRespons
   return res.json();
 }
 
-export interface UploadAlbumPayload {
-  title: string;
-  description: string;
-  category: string;
-  creatorName: string;
-  tags: string;
-  files: File[];
-}
-
-export async function uploadAlbum(payload: UploadAlbumPayload): Promise<GalleryAlbum> {
-  const form = new FormData();
-  form.append('title', payload.title);
-  form.append('description', payload.description);
-  form.append('category', payload.category);
-  form.append('creatorName', payload.creatorName);
-  form.append('tags', payload.tags);
-  for (const file of payload.files) {
-    form.append('photos', file);
-  }
-
-  const res = await fetch(withBase('/api/albums'), {
-    method: 'POST',
-    body: form,
-  });
-
-  const data = await res.json().catch(() => ({}));
+export async function fetchPeople(): Promise<{ people: PersonSummary[] }> {
+  const res = await fetch(withBase('/api/people'));
   if (!res.ok) {
-    throw new Error(data.error || 'فشل رفع الألبوم. يرجى المحاولة مجدداً.');
+    throw new Error('تعذر تحميل قائمة الشخصيات.');
   }
-  return data.album;
+  return res.json();
 }
 
 export async function toggleAlbumLike(
@@ -105,14 +82,4 @@ export async function toggleAlbumLike(
     throw new Error('تعذر تحديث التقييم.');
   }
   return res.json();
-}
-
-export async function deleteAlbumById(albumId: string): Promise<void> {
-  const res = await fetch(withBase(`/api/albums/${encodeURIComponent(albumId)}`), {
-    method: 'DELETE',
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    throw new Error(data.error || 'تعذر حذف الألبوم.');
-  }
 }

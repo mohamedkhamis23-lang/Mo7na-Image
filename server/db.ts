@@ -86,6 +86,22 @@ export function initDatabase(): void {
       FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS people (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT UNIQUE NOT NULL,
+      bio TEXT NOT NULL DEFAULT '',
+      avatar TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+
+    CREATE TABLE IF NOT EXISTS album_people (
+      album_id TEXT NOT NULL,
+      person_id INTEGER NOT NULL,
+      PRIMARY KEY (album_id, person_id),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE,
+      FOREIGN KEY (person_id) REFERENCES people(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS admin_users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       username TEXT UNIQUE NOT NULL,
@@ -120,6 +136,8 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_albums_published ON albums(published_at);
     CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(album_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_tags_tag ON album_tags(tag);
+    CREATE INDEX IF NOT EXISTS idx_people_name ON people(name);
+    CREATE INDEX IF NOT EXISTS idx_album_people_person ON album_people(person_id);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
   `);
 }

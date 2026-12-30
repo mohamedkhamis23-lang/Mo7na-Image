@@ -1,24 +1,27 @@
 import React, { useRef, useState } from 'react';
-import { X, UploadSimple, Trash, Images, SpinnerGap } from '@phosphor-icons/react';
+import { X, UploadSimple, Trash, Images, SpinnerGap, Star } from '@phosphor-icons/react';
 import { GalleryAlbum } from '../types';
-import { uploadAlbum } from '../services/api';
+import { adminApi } from '../services/adminApi';
 
 interface UploadAlbumModalProps {
   categories: string[];
+  existingPeople?: string[];
   onClose: () => void;
   onCreateAlbum: (album: GalleryAlbum) => void;
 }
 
 export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
   categories,
+  existingPeople = [],
   onClose,
   onCreateAlbum,
 }) => {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState(categories[0] || 'عمارة وتراث');
-  const [creatorName, setCreatorName] = useState('');
+  const [category, setCategory] = useState(categories[0] || 'عام');
+  const [peopleInput, setPeopleInput] = useState('');
   const [tagsInput, setTagsInput] = useState('');
+  const [featured, setFeatured] = useState(false);
   const [files, setFiles] = useState<{ file: File; previewUrl: string }[]>([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -47,6 +50,18 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
     });
   };
 
+  const toggleSuggestedPerson = (name: string) => {
+    const list = peopleInput
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (list.includes(name)) {
+      setPeopleInput(list.filter((n) => n !== name).join('، '));
+    } else {
+      setPeopleInput([...list, name].join('، '));
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) {
@@ -61,22 +76,30 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
     setError('');
     setSubmitting(true);
     try {
-      const created = await uploadAlbum({
+      const { album } = await adminApi.createAlbum({
         title: title.trim(),
         description: description.trim(),
         category,
-        creatorName: creatorName.trim(),
+        people: peopleInput,
         tags: tagsInput,
+        featured,
         files: files.map((f) => f.file),
       });
       for (const f of files) URL.revokeObjectURL(f.previewUrl);
-      onCreateAlbum(created);
+      onCreateAlbum(album);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر رفع الألبوم. يرجى المحاولة مجدداً.');
     } finally {
       setSubmitting(false);
     }
   };
+
+  const selectedPeopleSet = new Set(
+    peopleInput
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  );
 
   return (
     <div
@@ -104,10 +127,10 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
             </span>
             <div>
               <h2 id="upload-modal-title" className="font-display text-xl font-extrabold">
-                إنشاء ألبوم صور جديد
+                إضافة ألبوم صور جديد (للإدارة)
               </h2>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                يتم حفظ صورك وألبومك مباشرة على الخادم وقاعدة البيانات
+                يتم رفع الصور وحفظ الألبوم مباشرة على الخادم وقاعدة البيانات
               </p>
             </div>
           </div>
@@ -154,7 +177,7 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
               <UploadSimple size={28} weight="duotone" style={{ color: 'var(--accent)' }} />
               <p className="text-sm font-bold">اسحب الصور وأفلتها هنا أو انقر للاختيار</p>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                يدعم JPG, PNG, WebP, AVIF — حتى 30 صورة (20 ميجابايت لكل صورة)
+                يدعم JPG, PNG, WebP, AVIF — حتى 50 صورة (20 ميجابايت لكل صورة)
               </p>
               <input
                 ref={fileInputRef}
@@ -202,7 +225,7 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
                 disabled={submitting}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
-                placeholder="مثال: جولة مصورة في شوارع فاس القديمة"
+                placeholder="أدخل عنوان الألبوم..."
                 className="h-11 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -245,7 +268,7 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
               disabled={submitting}
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              placeholder="أضف نبذة عن قصة هذا الألبوم أو موقع التصوير..."
+              placeholder="أضف وصفاً للألبوم (اختياري)..."
               className="w-full rounded-xl border p-3 text-sm outline-none focus:border-[var(--accent)]"
               style={{
                 backgroundColor: 'var(--bg-surface-muted)',
@@ -256,16 +279,16 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
 
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label htmlFor="album-creator" className="mb-1.5 block text-sm font-bold">
-                اسم المصور
+              <label htmlFor="album-people" className="mb-1.5 block text-sm font-bold">
+                الشخصيات / الموديلز (افصل بفاصلة)
               </label>
               <input
-                id="album-creator"
+                id="album-people"
                 type="text"
                 disabled={submitting}
-                value={creatorName}
-                onChange={(e) => setCreatorName(e.target.value)}
-                placeholder="مثال: كريم المنصوري"
+                value={peopleInput}
+                onChange={(e) => setPeopleInput(e.target.value)}
+                placeholder="مثال: اسم ١، اسم ٢"
                 className="h-11 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -284,7 +307,7 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
                 disabled={submitting}
                 value={tagsInput}
                 onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="تراث، المغرب، تصوير_شارع"
+                placeholder="وسم١، وسم٢"
                 className="h-11 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -293,6 +316,46 @@ export const UploadAlbumModal: React.FC<UploadAlbumModalProps> = ({
               />
             </div>
           </div>
+
+          {existingPeople.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                اختيار سريع من الشخصيات المسجلة:
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {existingPeople.slice(0, 14).map((name) => {
+                  const active = selectedPeopleSet.has(name);
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => toggleSuggestedPerson(name)}
+                      className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors"
+                      style={{
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                        borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                        color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {name}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          <label className="inline-flex cursor-pointer items-center gap-2 text-sm font-bold">
+            <input
+              type="checkbox"
+              checked={featured}
+              disabled={submitting}
+              onChange={(e) => setFeatured(e.target.checked)}
+              className="h-4 w-4 accent-[var(--accent)]"
+            />
+            <Star size={16} weight="fill" className="text-amber-500" />
+            <span>تمييز الألبوم (يظهر في الرائج)</span>
+          </label>
 
           <div className="flex items-center justify-end gap-2 pt-2">
             <button

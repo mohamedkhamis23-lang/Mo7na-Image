@@ -17,11 +17,7 @@ export interface GalleryAlbum {
   coverImage: string;
   category: string;
   tags: string[];
-  creator: {
-    name: string;
-    handle: string;
-    verified?: boolean;
-  };
+  people: string[];
   views: number;
   likes: number;
   rating: number; // percentage e.g. 96
@@ -31,6 +27,18 @@ export interface GalleryAlbum {
   photos: PhotoItem[];
 }
 
+export interface PersonSummary {
+  id: number;
+  name: string;
+  bio: string;
+  avatar: string;
+  albumCount: number;
+  photoCount: number;
+  totalViews: number;
+  avgRating: number;
+  samples: string[];
+}
+
 export type SortMode = 'popular' | 'newest' | 'top-rated' | 'trending';
 export type ViewMode = 'grid-dense' | 'grid-editorial';
-export type ActiveTab = 'discover' | 'categories' | 'creators' | 'favorites' | 'admin';
+export type ActiveTab = 'discover' | 'categories' | 'people' | 'favorites' | 'admin';

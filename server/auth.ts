@@ -51,7 +51,7 @@ export function initAdminDefaults(): void {
     siteDescription:
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
     albumsPerPage: '15',
-    allowPublicUploads: 'true',
+    allowPublicUploads: 'false',
   };
 
   const insertSetting = db.prepare(

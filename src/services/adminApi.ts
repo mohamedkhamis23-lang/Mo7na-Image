@@ -1,4 +1,4 @@
-import type { GalleryAlbum, SortMode } from '../types';
+import type { GalleryAlbum, PersonSummary, SortMode } from '../types';
 import { withBase } from '../utils/paths';
 
 const ADMIN_TOKEN_KEY = 'marid_admin_token';
@@ -50,8 +50,8 @@ export interface AdminOverviewResponse {
     totalViews: number;
     totalLikes: number;
     featuredAlbums: number;
-    uploadedAlbums: number;
     totalCategories: number;
+    totalPeople: number;
     totalTags: number;
   };
   categories: CategorySummary[];
@@ -61,7 +61,6 @@ export interface AdminOverviewResponse {
     title: string;
     coverImage: string;
     category: string;
-    creatorName: string;
     views: number;
     likes: number;
     rating: number;
@@ -77,6 +76,16 @@ export interface AdminOverviewResponse {
     dbPath: string;
   };
   settings: SiteSettings;
+}
+
+export interface CreateAdminAlbumPayload {
+  title: string;
+  description: string;
+  category: string;
+  people: string;
+  tags: string;
+  featured?: boolean;
+  files: File[];
 }
 
 export function getAdminToken(): string | null {
@@ -134,10 +143,17 @@ export const adminApi = {
 
   getOverview: () => adminFetch<AdminOverviewResponse>('/api/admin/overview'),
 
-  listAlbums: (params?: { q?: string; category?: string; sort?: SortMode; featured?: boolean }) => {
+  listAlbums: (params?: {
+    q?: string;
+    category?: string;
+    person?: string;
+    sort?: SortMode;
+    featured?: boolean;
+  }) => {
     const qs = new URLSearchParams();
     if (params?.q?.trim()) qs.set('q', params.q.trim());
     if (params?.category && params.category !== 'all') qs.set('category', params.category);
+    if (params?.person) qs.set('person', params.person);
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.featured) qs.set('featured', 'true');
     const qStr = qs.toString();
@@ -146,14 +162,30 @@ export const adminApi = {
     );
   },
 
+  createAlbum: (payload: CreateAdminAlbumPayload) => {
+    const form = new FormData();
+    form.append('title', payload.title);
+    form.append('description', payload.description);
+    form.append('category', payload.category);
+    form.append('people', payload.people);
+    form.append('tags', payload.tags);
+    form.append('featured', payload.featured ? 'true' : 'false');
+    for (const file of payload.files) {
+      form.append('photos', file);
+    }
+    return adminFetch<{ album: GalleryAlbum }>('/api/admin/albums', {
+      method: 'POST',
+      body: form,
+    });
+  },
+
   updateAlbum: (
     id: string,
     payload: {
       title?: string;
       description?: string;
       category?: string;
-      creatorName?: string;
-      creatorVerified?: boolean;
+      people?: string[] | string;
       featured?: boolean;
       rating?: number;
       coverImage?: string;
@@ -182,6 +214,26 @@ export const adminApi = {
 
   deleteAlbum: (id: string) =>
     adminFetch<{ ok: boolean }>(`/api/admin/albums/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+    }),
+
+  // People / Models / Actors
+  listPeople: () => adminFetch<{ people: PersonSummary[] }>('/api/admin/people'),
+
+  createPerson: (name: string, bio = '') =>
+    adminFetch<{ person: PersonSummary; people: PersonSummary[] }>('/api/admin/people', {
+      method: 'POST',
+      body: JSON.stringify({ name, bio }),
+    }),
+
+  updatePerson: (id: number, payload: { name?: string; bio?: string; avatar?: string }) =>
+    adminFetch<{ person: PersonSummary; people: PersonSummary[] }>(`/api/admin/people/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deletePerson: (id: number) =>
+    adminFetch<{ ok: boolean; people: PersonSummary[] }>(`/api/admin/people/${id}`, {
       method: 'DELETE',
     }),
 
