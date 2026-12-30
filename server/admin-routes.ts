@@ -259,6 +259,13 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
   const people =
     req.body?.people !== undefined ? parseCommaList(req.body.people) : undefined;
 
+  const photoCaptions =
+    req.body?.photoCaptions &&
+    typeof req.body.photoCaptions === 'object' &&
+    !Array.isArray(req.body.photoCaptions)
+      ? (req.body.photoCaptions as Record<string, string>)
+      : undefined;
+
   const updated = updateAlbum(String(req.params.id), {
     title: req.body?.title,
     description: req.body?.description,
@@ -268,6 +275,7 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
     rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,
     coverImage: req.body?.coverImage,
     tags,
+    photoCaptions,
   });
 
   if (!updated) {
@@ -470,11 +478,16 @@ adminRouter.delete('/tags/:tag', (req: AuthedRequest, res) => {
 
 // ===== 6. Media Library =====
 adminRouter.get('/media', (_req, res) => {
-  const usedSrcs = new Set(
-    (db.prepare('SELECT DISTINCT src FROM photos').all() as unknown as { src: string }[]).map(
+  const usedSrcs = new Set<string>([
+    ...(db.prepare('SELECT DISTINCT src FROM photos').all() as unknown as { src: string }[]).map(
       (r) => r.src
-    )
-  );
+    ),
+    ...(
+      db.prepare('SELECT DISTINCT cover_image FROM albums').all() as unknown as {
+        cover_image: string;
+      }[]
+    ).map((r) => r.cover_image),
+  ]);
 
   const items: {
     name: string;

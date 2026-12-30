@@ -357,7 +357,7 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
         `${id}-p${idx + 1}`,
         id,
         photo.src,
-        photo.caption || `${input.title.trim()} — ${idx + 1}`,
+        typeof photo.caption === 'string' ? photo.caption.trim() : '',
         w,
         h,
         ratio,
@@ -387,7 +387,9 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
 }
 
 export function deleteAlbum(id: string): { deleted: boolean; uploadPaths: string[] } {
-  const existing = db.prepare('SELECT id FROM albums WHERE id = ?').get(id);
+  const existing = db
+    .prepare('SELECT id, cover_image FROM albums WHERE id = ?')
+    .get(id) as unknown as { id: string; cover_image: string } | undefined;
   if (!existing) {
     return { deleted: false, uploadPaths: [] };
   }
@@ -396,12 +398,16 @@ export function deleteAlbum(id: string): { deleted: boolean; uploadPaths: string
     .prepare('SELECT src FROM photos WHERE album_id = ?')
     .all(id) as unknown as { src: string }[];
 
-  const uploadPaths = photoRows
-    .map((p) => p.src)
-    .filter((src) => src.startsWith('/uploads/'));
+  const uploadSet = new Set<string>();
+  for (const p of photoRows) {
+    if (p.src.startsWith('/uploads/')) uploadSet.add(p.src);
+  }
+  if (existing.cover_image && existing.cover_image.startsWith('/uploads/')) {
+    uploadSet.add(existing.cover_image);
+  }
 
   db.prepare('DELETE FROM albums WHERE id = ?').run(id);
-  return { deleted: true, uploadPaths };
+  return { deleted: true, uploadPaths: Array.from(uploadSet) };
 }
 
 export function toggleLikeAlbum(
@@ -660,6 +666,7 @@ export interface UpdateAlbumInput {
   featured?: boolean;
   rating?: number;
   coverImage?: string;
+  photoCaptions?: Record<string, string>;
 }
 
 export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum | null {
@@ -708,6 +715,17 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
 
     if (Array.isArray(input.people)) {
       syncAlbumPeople(id, input.people);
+    }
+
+    if (input.photoCaptions && typeof input.photoCaptions === 'object') {
+      const updateCaption = db.prepare(
+        'UPDATE photos SET caption = ? WHERE id = ? AND album_id = ?'
+      );
+      for (const [photoId, rawCaption] of Object.entries(input.photoCaptions)) {
+        if (typeof rawCaption === 'string') {
+          updateCaption.run(rawCaption.trim(), photoId, id);
+        }
+      }
     }
 
     db.exec('COMMIT');

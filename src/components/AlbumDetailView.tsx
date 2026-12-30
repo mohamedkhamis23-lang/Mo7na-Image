@@ -538,79 +538,88 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                     onOpenLightbox(index, false);
                   }
                 }}
-                aria-label={`عرض الصورة ${index + 1}: ${photo.caption}`}
-                className="surface-card group relative aspect-[4/5] cursor-pointer overflow-hidden rounded-2xl bg-neutral-200 dark:bg-neutral-800"
+                aria-label={`عرض الصورة ${index + 1}${photo.caption ? `: ${photo.caption}` : ''}`}
+                className="surface-card group flex cursor-pointer flex-col overflow-hidden rounded-2xl"
               >
-                <img
-                  src={resolveAssetUrl(photo.src)}
-                  alt={photo.caption}
-                  loading="lazy"
-                  className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
-                />
+                <div className="relative aspect-[4/5] w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
+                  <img
+                    src={resolveAssetUrl(photo.src)}
+                    alt={photo.caption || `${album.title} — ${index + 1}`}
+                    loading="lazy"
+                    className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-105"
+                  />
 
-                {/* Hover Overlay */}
-                <div
-                  className="absolute inset-0 flex flex-col justify-between p-2.5 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100"
-                  style={{
-                    background:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.08) 45%, rgba(0,0,0,0.75) 100%)',
-                  }}
-                >
-                  <div className="flex items-center justify-between">
-                    <span className="tabular-nums-ar rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-xs">
-                      {index + 1} / {album.photos.length}
-                    </span>
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleFavoritePhoto(photo.id);
-                        }}
-                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs transition-transform hover:scale-110"
-                        aria-label={isPhotoFav ? 'إزالة الصورة من المفضلة' : 'حفظ الصورة'}
-                      >
-                        <Heart
-                          size={15}
-                          weight={isPhotoFav ? 'fill' : 'bold'}
-                          className={isPhotoFav ? 'text-rose-400' : 'text-white'}
-                        />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={(e) => handleDownloadPhoto(e, photo, index)}
-                        className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs transition-transform hover:scale-110"
-                        aria-label="تنزيل الصورة"
-                      >
-                        <DownloadSimple size={15} weight="bold" />
-                      </button>
+                  {/* Hover Overlay */}
+                  <div
+                    className="absolute inset-0 flex flex-col justify-between p-2.5 opacity-0 transition-opacity duration-200 focus-within:opacity-100 group-hover:opacity-100"
+                    style={{
+                      background:
+                        'linear-gradient(to bottom, rgba(0,0,0,0.5) 0%, rgba(0,0,0,0.08) 45%, rgba(0,0,0,0.65) 100%)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="tabular-nums-ar rounded-md bg-black/60 px-2 py-0.5 text-[11px] font-bold text-white backdrop-blur-xs">
+                        {index + 1} / {album.photos.length}
+                      </span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleFavoritePhoto(photo.id);
+                          }}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs transition-transform hover:scale-110"
+                          aria-label={isPhotoFav ? 'إزالة الصورة من المفضلة' : 'حفظ الصورة'}
+                        >
+                          <Heart
+                            size={15}
+                            weight={isPhotoFav ? 'fill' : 'bold'}
+                            className={isPhotoFav ? 'text-rose-400' : 'text-white'}
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) => handleDownloadPhoto(e, photo, index)}
+                          className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/60 text-white backdrop-blur-xs transition-transform hover:scale-110"
+                          aria-label="تنزيل الصورة"
+                        >
+                          <DownloadSimple size={15} weight="bold" />
+                        </button>
+                      </div>
                     </div>
-                  </div>
 
-                  <div className="space-y-1 text-white">
-                    <p className="line-clamp-2 text-xs font-semibold leading-snug">
-                      {photo.caption}
-                    </p>
                     {photo.location && (
-                      <p className="inline-flex items-center gap-1 text-[11px] text-white/80">
+                      <p className="inline-flex items-center gap-1 text-[11px] text-white/90">
                         <MapPin size={11} weight="fill" aria-hidden="true" />
                         <span>{photo.location}</span>
                       </p>
                     )}
                   </div>
-                </div>
 
-                {/* Subtle Always-Visible Index Pill */}
-                <span className="tabular-nums-ar pointer-events-none absolute right-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs group-hover:opacity-0">
-                  {index + 1}
-                </span>
-
-                {/* Center Zoom Cue */}
-                <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
-                  <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm">
-                    <MagnifyingGlassPlus size={20} weight="bold" />
+                  {/* Subtle Always-Visible Index Pill */}
+                  <span className="tabular-nums-ar pointer-events-none absolute right-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs group-hover:opacity-0">
+                    {index + 1}
                   </span>
+
+                  {/* Center Zoom Cue */}
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
+                    <span className="flex h-11 w-11 items-center justify-center rounded-full bg-black/45 text-white backdrop-blur-sm">
+                      <MagnifyingGlassPlus size={20} weight="bold" />
+                    </span>
+                  </div>
                 </div>
+
+                {photo.caption && (
+                  <figcaption
+                    className="whitespace-pre-line border-t px-3 py-2.5 text-xs font-medium leading-relaxed"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {photo.caption}
+                  </figcaption>
+                )}
               </figure>
             );
           })}

@@ -262,7 +262,7 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       setEditTags(p.tags);
       setNewTagInput('');
       setEditImages(p.images);
-      setEditCoverUrl(p.images[0]?.url || p.ogImage || '');
+      setEditCoverUrl(p.ogImage || p.images[0]?.url || '');
       setNewImageUrlInput('');
 
       if (p.duplicate.isDuplicate) {
@@ -331,8 +331,14 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     const next = editImages.filter((_, i) => i !== idx);
     setEditImages(next);
     if (removed && editCoverUrl === removed.url) {
-      setEditCoverUrl(next[0]?.url || '');
+      setEditCoverUrl(preview?.ogImage || next[0]?.url || '');
     }
+  };
+
+  const handleUpdateImageCaption = (idx: number, caption: string) => {
+    setEditImages((prev) =>
+      prev.map((img, i) => (i === idx ? { ...img, caption } : img))
+    );
   };
 
   const handleStartSingleImport = async () => {
@@ -797,6 +803,37 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                       )}
                     </div>
 
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <label htmlFor="prev-cover-url" className="text-[11px] font-bold">
+                          صورة الغلاف (og:image)
+                        </label>
+                        {preview.ogImage && editCoverUrl !== preview.ogImage && (
+                          <button
+                            type="button"
+                            onClick={() => setEditCoverUrl(preview.ogImage)}
+                            className="cursor-pointer text-[11px] font-bold hover:underline"
+                            style={{ color: 'var(--accent-text)' }}
+                          >
+                            استعادة og:image الأصلي
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="prev-cover-url"
+                        type="url"
+                        dir="ltr"
+                        value={editCoverUrl}
+                        onChange={(e) => setEditCoverUrl(e.target.value)}
+                        placeholder="https://fngml.com/wp-content/uploads/..."
+                        className="h-8 w-full rounded-lg border px-2.5 text-[11px] outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      />
+                    </div>
+
                     <div
                       className="space-y-1.5 rounded-xl border p-3 text-[11px]"
                       style={{
@@ -1170,49 +1207,67 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                   </div>
 
                   {editImages.length > 0 ? (
-                    <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
                       {editImages.map((img, idx) => {
                         const isCover = editCoverUrl === img.url;
                         return (
                           <div
                             key={`${img.url}-${idx}`}
-                            className={`group relative aspect-[4/5] overflow-hidden rounded-xl border-2 ${
+                            className={`flex flex-col overflow-hidden rounded-xl border-2 ${
                               isCover ? 'border-[var(--accent)]' : 'border-transparent'
                             }`}
-                            style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                            style={{
+                              backgroundColor: 'var(--bg-surface-muted)',
+                              borderColor: isCover ? 'var(--accent)' : 'var(--border-subtle)',
+                            }}
                           >
-                            <RemotePreviewImg
-                              url={img.url}
-                              source={selectedSource}
-                              alt={img.alt || img.caption || `صورة ${idx + 1}`}
-                              className="h-full w-full object-cover"
-                            />
-                            <span className="absolute top-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums-ar">
-                              {idx + 1}
-                              {img.isFullRes ? ' • HD' : ''}
-                            </span>
-                            <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
-                              <button
-                                type="button"
-                                onClick={() => setEditCoverUrl(img.url)}
-                                className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-2 py-0.5 text-[10px] font-bold text-white"
+                            <div className="group relative aspect-[4/5] w-full overflow-hidden">
+                              <RemotePreviewImg
+                                url={img.url}
+                                source={selectedSource}
+                                alt={img.caption || img.alt || `صورة ${idx + 1}`}
+                                className="h-full w-full object-cover"
+                              />
+                              <span className="absolute top-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums-ar">
+                                {idx + 1}
+                                {img.isFullRes ? ' • HD' : ''}
+                              </span>
+                              <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => setEditCoverUrl(img.url)}
+                                  className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-2 py-0.5 text-[10px] font-bold text-white"
+                                  style={{
+                                    backgroundColor: isCover
+                                      ? 'var(--accent)'
+                                      : 'rgba(0, 0, 0, 0.72)',
+                                  }}
+                                >
+                                  {isCover && <Check size={10} weight="bold" />}
+                                  <span>{isCover ? 'الغلاف' : 'تعيين غلاف'}</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveImage(idx)}
+                                  aria-label={`حذف صورة ${idx + 1}`}
+                                  className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white transition-colors hover:bg-rose-600"
+                                >
+                                  <X size={12} weight="bold" />
+                                </button>
+                              </div>
+                            </div>
+                            <div className="p-2">
+                              <textarea
+                                rows={2}
+                                value={img.caption ?? ''}
+                                onChange={(e) => handleUpdateImageCaption(idx, e.target.value)}
+                                placeholder={`وصف/تعليق الصورة ${idx + 1} (اختياري)...`}
+                                className="w-full resize-none rounded-lg border px-2 py-1.5 text-[11px] leading-relaxed outline-none focus:border-[var(--accent)]"
                                 style={{
-                                  backgroundColor: isCover
-                                    ? 'var(--accent)'
-                                    : 'rgba(0, 0, 0, 0.72)',
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
                                 }}
-                              >
-                                {isCover && <Check size={10} weight="bold" />}
-                                <span>{isCover ? 'الغلاف' : 'تعيين غلاف'}</span>
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => handleRemoveImage(idx)}
-                                aria-label={`حذف صورة ${idx + 1}`}
-                                className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white transition-colors hover:bg-rose-600"
-                              >
-                                <X size={12} weight="bold" />
-                              </button>
+                              />
                             </div>
                           </div>
                         );

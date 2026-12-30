@@ -38,6 +38,9 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   const [rating, setRating] = useState(album.rating);
   const [tagsText, setTagsText] = useState(album.tags.join('، '));
   const [coverImage, setCoverImage] = useState(album.coverImage);
+  const [photoCaptions, setPhotoCaptions] = useState<Record<string, string>>(() =>
+    Object.fromEntries(album.photos.map((p) => [p.id, p.caption || '']))
+  );
 
   const [saving, setSaving] = useState(false);
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
@@ -74,6 +77,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
         rating,
         coverImage,
         tags: tagsText,
+        photoCaptions,
       });
       onNotify('تم حفظ تعديلات الألبوم بنجاح');
       onSaved(updated);
@@ -94,6 +98,13 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
     try {
       const { album: updated } = await adminApi.addPhotosToAlbum(currentAlbum.id, files);
       setCurrentAlbum(updated);
+      setPhotoCaptions((prev) => {
+        const next = { ...prev };
+        for (const p of updated.photos) {
+          if (next[p.id] === undefined) next[p.id] = p.caption || '';
+        }
+        return next;
+      });
       onNotify(`تمت إضافة ${files.length} صور إلى الألبوم`);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'تعذر إضافة الصور.');
@@ -342,11 +353,23 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
             }}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-sm font-extrabold">صور الألبوم ({currentAlbum.photos.length})</h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  اضغط «تعيين غلاف» لاختيار الغلاف الرئيسي، أو أضف صوراً جديدة
-                </p>
+              <div className="flex items-center gap-3">
+                {coverImage && (
+                  <img
+                    src={resolveAssetUrl(coverImage)}
+                    alt="غلاف الألبوم"
+                    className="h-12 w-10 shrink-0 rounded-lg border-2 object-cover"
+                    style={{ borderColor: 'var(--accent)' }}
+                  />
+                )}
+                <div>
+                  <h3 className="text-sm font-extrabold">
+                    صور الألبوم والتعليقات ({currentAlbum.photos.length})
+                  </h3>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    يمكنك تعديل تعليق كل صورة، اختيار الغلاف الرئيسي، أو إضافة صور جديدة
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -375,41 +398,66 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
               />
             </div>
 
-            <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-5">
-              {currentAlbum.photos.map((photo) => {
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3">
+              {currentAlbum.photos.map((photo, idx) => {
                 const isCover = coverImage === photo.src;
                 return (
                   <div
                     key={photo.id}
-                    className={`group relative aspect-square overflow-hidden rounded-xl border-2 ${
-                      isCover ? 'border-[var(--accent)]' : 'border-transparent'
-                    }`}
+                    className="flex flex-col overflow-hidden rounded-xl border-2"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: isCover ? 'var(--accent)' : 'var(--border-subtle)',
+                    }}
                   >
-                    <img
-                      src={resolveAssetUrl(photo.src)}
-                      alt={photo.caption}
-                      className="h-full w-full object-cover"
-                    />
-                    <div className="absolute inset-x-1 bottom-1 flex items-center justify-between gap-1">
-                      <button
-                        type="button"
-                        onClick={() => setCoverImage(photo.src)}
-                        className="inline-flex cursor-pointer items-center gap-0.5 rounded-md bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-white"
-                      >
-                        {isCover && <Check size={10} weight="bold" />}
-                        <span>{isCover ? 'الغلاف' : 'تعيين غلاف'}</span>
-                      </button>
-
-                      {currentAlbum.photos.length > 1 && (
+                    <div className="group relative aspect-[4/3] w-full overflow-hidden">
+                      <img
+                        src={resolveAssetUrl(photo.src)}
+                        alt={photoCaptions[photo.id] || `صورة ${idx + 1}`}
+                        className="h-full w-full object-cover"
+                      />
+                      <span className="tabular-nums-ar absolute top-1.5 right-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-bold text-white">
+                        {idx + 1}
+                      </span>
+                      <div className="absolute inset-x-1.5 bottom-1.5 flex items-center justify-between gap-1">
                         <button
                           type="button"
-                          onClick={() => handleDeletePhoto(photo.id)}
-                          className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white hover:bg-rose-600"
-                          aria-label="حذف الصورة"
+                          onClick={() => setCoverImage(photo.src)}
+                          className="inline-flex cursor-pointer items-center gap-0.5 rounded-md px-2 py-0.5 text-[10px] font-bold text-white"
+                          style={{
+                            backgroundColor: isCover ? 'var(--accent)' : 'rgba(0,0,0,0.75)',
+                          }}
                         >
-                          <Trash size={12} weight="bold" />
+                          {isCover && <Check size={10} weight="bold" />}
+                          <span>{isCover ? 'الغلاف' : 'تعيين غلاف'}</span>
                         </button>
-                      )}
+
+                        {currentAlbum.photos.length > 1 && (
+                          <button
+                            type="button"
+                            onClick={() => handleDeletePhoto(photo.id)}
+                            className="flex h-6 w-6 cursor-pointer items-center justify-center rounded-md bg-black/75 text-white hover:bg-rose-600"
+                            aria-label="حذف الصورة"
+                          >
+                            <Trash size={12} weight="bold" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    <div className="p-2">
+                      <textarea
+                        rows={2}
+                        value={photoCaptions[photo.id] ?? ''}
+                        onChange={(e) =>
+                          setPhotoCaptions((prev) => ({ ...prev, [photo.id]: e.target.value }))
+                        }
+                        placeholder={`وصف/تعليق الصورة ${idx + 1} (اختياري)...`}
+                        className="w-full resize-none rounded-lg border px-2 py-1.5 text-xs leading-relaxed outline-none focus:border-[var(--accent)]"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      />
                     </div>
                   </div>
                 );

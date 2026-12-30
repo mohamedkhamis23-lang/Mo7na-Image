@@ -276,6 +276,7 @@ export const adminApi = {
       rating?: number;
       coverImage?: string;
       tags?: string[] | string;
+      photoCaptions?: Record<string, string>;
     }
   ) =>
     adminFetch<{ album: GalleryAlbum }>(`/api/admin/albums/${encodeURIComponent(id)}`, {

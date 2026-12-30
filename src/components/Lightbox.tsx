@@ -452,7 +452,13 @@ export const Lightbox: React.FC<LightboxProps> = ({
       <div className="border-t border-white/10 bg-black/70 px-4 py-3 sm:px-6">
         <div className="mx-auto max-w-5xl space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
-            <p className="font-semibold text-white/95">{current.caption}</p>
+            {current.caption ? (
+              <p className="whitespace-pre-line font-semibold leading-relaxed text-white/95">
+                {current.caption}
+              </p>
+            ) : (
+              <span />
+            )}
             <div className="flex flex-wrap items-center gap-3 text-xs text-white/65">
               {current.location && (
                 <span className="inline-flex items-center gap-1">

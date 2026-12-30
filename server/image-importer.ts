@@ -503,8 +503,8 @@ function extractEntryContentImages(entryContent: string, pageUrl: string): Parse
       }
     }
 
-    // Look ahead up to 400 chars before </figure> for <figcaption>
-    const afterSlice = cleaned.slice(endIdx, Math.min(cleaned.length, endIdx + 400));
+    // Look ahead up to 4000 chars before </figure> for <figcaption> (supports long Arabic captions)
+    const afterSlice = cleaned.slice(endIdx, Math.min(cleaned.length, endIdx + 4000));
     let figCaption: string | undefined;
     const closeFigIdx = afterSlice.search(/<\/figure>/i);
     if (closeFigIdx !== -1) {
@@ -1595,7 +1595,7 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
         }
         if (tags.length === 0) tags = parsed.tags;
         if (images.length === 0) images = parsed.images;
-        if (!coverImageUrl) coverImageUrl = images[0]?.url || parsed.ogImage || '';
+        if (!coverImageUrl) coverImageUrl = parsed.ogImage || images[0]?.url || '';
       }
     }
 
@@ -1692,7 +1692,7 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
           results[idx] = {
             remoteUrl: img.url,
             src: downloaded.src,
-            caption: img.caption || img.alt || `${title} — ${idx + 1}`,
+            caption: (img.caption || img.alt || '').trim(),
             width: downloaded.width,
             height: downloaded.height,
             aspectRatio: downloaded.aspectRatio,
@@ -1727,14 +1727,28 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
       );
     }
 
-    // Resolve chosen cover image to its locally saved /uploads/... path
+    // Resolve chosen cover image (og:image or selected gallery image) to a local /uploads/... path
     let finalCoverSrc = downloadedPhotos[0].src;
     if (coverImageUrl) {
+      const stripQuery = (u: string) => u.split(/[?#]/)[0].toLowerCase();
       const coverMatch = downloadedPhotos.find(
-        (p) => p.remoteUrl.toLowerCase() === coverImageUrl.toLowerCase()
+        (p) =>
+          p.remoteUrl.toLowerCase() === coverImageUrl.toLowerCase() ||
+          stripQuery(p.remoteUrl) === stripQuery(coverImageUrl)
       );
       if (coverMatch) {
         finalCoverSrc = coverMatch.src;
+      } else if (coverImageUrl.startsWith('/uploads/')) {
+        finalCoverSrc = coverImageUrl;
+      } else if (/^https?:\/\//i.test(coverImageUrl)) {
+        try {
+          const downloadedCover = await downloadImageToUploads(coverImageUrl, srcConfig.referer);
+          savedFiles.push(downloadedCover.filename);
+          finalCoverSrc = downloadedCover.src;
+        } catch {
+          // Fall back to first downloaded gallery image if og:image cannot be downloaded
+          finalCoverSrc = downloadedPhotos[0].src;
+        }
       }
     }
 
