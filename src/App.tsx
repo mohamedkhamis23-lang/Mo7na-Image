@@ -1267,86 +1267,10 @@ export default function App() {
           />
         ) : (
           <div className="space-y-6 pb-16">
-            {/* Compact Editorial Masthead */}
             {isCleanDiscoverHome && (
-              <section
-                className="relative overflow-hidden rounded-3xl border px-5 py-6 sm:px-8 sm:py-7"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  boxShadow: 'var(--shadow-card)',
-                }}
-              >
-                <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-                  <div className="max-w-2xl space-y-1.5">
-                    <div
-                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-bold"
-                      style={{
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--accent-text)',
-                      }}
-                    >
-                      <Sparkle size={14} weight="fill" aria-hidden="true" />
-                      <span>ألبومات مختارة بجودة فائقة</span>
-                    </div>
-                    <h1 className="font-display text-2xl font-extrabold tracking-tight sm:text-3xl">
-                      {siteSettings.siteName} — {siteSettings.siteTagline}
-                    </h1>
-                    <p className="text-sm sm:text-base" style={{ color: 'var(--text-secondary)' }}>
-                      {siteSettings.siteDescription}
-                    </p>
-                  </div>
-
-                  {/* Quick Directory Stats */}
-                  <div className="flex shrink-0 items-center gap-3">
-                    <div
-                      className="rounded-2xl border px-4 py-3 text-center"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                        <p
-                          className="tabular-nums-ar font-display text-xl font-extrabold"
-                          style={{ color: 'var(--accent-text)' }}
-                        >
-                          {globalStats.albums || catalogTotal}
-                        </p>
-                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          ألبوم مصور
-                        </p>
-                      </div>
-                      <div
-                        className="rounded-2xl border px-4 py-3 text-center"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                          {globalStats.photos}
-                        </p>
-                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          صورة
-                        </p>
-                      </div>
-                      <div
-                        className="rounded-2xl border px-4 py-3 text-center"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                          {globalStats.people}
-                        </p>
-                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                        شخصية وموديل
-                      </p>
-                    </div>
-                  </div>
-                </div>
-              </section>
+              <h1 className="sr-only">
+                {siteSettings.siteName} — {siteSettings.siteTagline}
+              </h1>
             )}
 
             {/* Retention & Discovery Rails (Daily Pick, Streak, Continue Viewing, Personalized, Trending, PWA) */}
