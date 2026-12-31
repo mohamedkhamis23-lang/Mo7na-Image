@@ -210,7 +210,133 @@ export function initDatabase(): void {
   if (!albumCols.some((c) => c.name === 'source_url')) {
     db.exec('ALTER TABLE albums ADD COLUMN source_url TEXT');
   }
-  db.exec('CREATE INDEX IF NOT EXISTS idx_albums_source_url ON albums(source_url)');
+  if (!albumCols.some((c) => c.name === 'photo_count')) {
+    db.exec('ALTER TABLE albums ADD COLUMN photo_count INTEGER NOT NULL DEFAULT 0');
+  }
+
+  // High-scale composite indexes for 50,000+ albums & 1,000,000+ photos
+  db.exec(`
+    CREATE INDEX IF NOT EXISTS idx_albums_source_url ON albums(source_url);
+    CREATE INDEX IF NOT EXISTS idx_albums_views_likes ON albums(views DESC, likes DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_published_created ON albums(published_at DESC, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_rating_likes ON albums(rating DESC, likes DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_featured_likes ON albums(featured DESC, likes DESC, views DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_photo_count ON albums(photo_count DESC, views DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_cat_views ON albums(category, views DESC);
+    CREATE INDEX IF NOT EXISTS idx_albums_cover ON albums(cover_image);
+    CREATE INDEX IF NOT EXISTS idx_photos_src ON photos(src);
+
+    CREATE TRIGGER IF NOT EXISTS trg_photos_after_insert
+    AFTER INSERT ON photos
+    BEGIN
+      UPDATE albums SET photo_count = photo_count + 1 WHERE id = NEW.album_id;
+    END;
+
+    CREATE TRIGGER IF NOT EXISTS trg_photos_after_delete
+    AFTER DELETE ON photos
+    BEGIN
+      UPDATE albums SET photo_count = MAX(0, photo_count - 1) WHERE id = OLD.album_id;
+    END;
+
+    CREATE VIRTUAL TABLE IF NOT EXISTS albums_fts USING fts5(
+      album_id UNINDEXED,
+      title,
+      description,
+      category,
+      tags_text,
+      people_text,
+      tokenize = 'unicode61'
+    );
+  `);
+
+  // Backfill photo_count for any existing albums where photo_count is out of sync
+  const needsPhotoCount = (
+    db
+      .prepare(
+        `SELECT COUNT(*) as c FROM albums a
+         WHERE a.photo_count = 0 AND EXISTS (SELECT 1 FROM photos p WHERE p.album_id = a.id)`
+      )
+      .get() as unknown as { c: number }
+  ).c;
+  if (needsPhotoCount > 0) {
+    db.exec(`
+      UPDATE albums
+      SET photo_count = (SELECT COUNT(*) FROM photos p WHERE p.album_id = albums.id)
+    `);
+  }
+
+  // Backfill FTS5 index if album count differs from FTS count
+  const albumTotal = (db.prepare('SELECT COUNT(*) as c FROM albums').get() as { c: number }).c;
+  const ftsTotal = (db.prepare('SELECT COUNT(*) as c FROM albums_fts').get() as { c: number }).c;
+  if (albumTotal !== ftsTotal) {
+    rebuildAllAlbumFts();
+  }
+}
+
+export function syncAlbumFts(albumId: string): void {
+  db.prepare('DELETE FROM albums_fts WHERE album_id = ?').run(albumId);
+  const album = db
+    .prepare('SELECT id, title, description, category FROM albums WHERE id = ?')
+    .get(albumId) as unknown as
+    | { id: string; title: string; description: string; category: string }
+    | undefined;
+  if (!album) return;
+
+  const tagsText = (
+    db.prepare('SELECT tag FROM album_tags WHERE album_id = ?').all(albumId) as unknown as {
+      tag: string;
+    }[]
+  )
+    .map((r) => r.tag)
+    .join(' ');
+
+  const peopleText = (
+    db
+      .prepare(
+        `SELECT p.name FROM album_people ap
+         INNER JOIN people p ON p.id = ap.person_id
+         WHERE ap.album_id = ?`
+      )
+      .all(albumId) as unknown as { name: string }[]
+  )
+    .map((r) => r.name)
+    .join(' ');
+
+  db.prepare(
+    `INSERT INTO albums_fts (album_id, title, description, category, tags_text, people_text)
+     VALUES (?, ?, ?, ?, ?, ?)`
+  ).run(album.id, album.title, album.description, album.category, tagsText, peopleText);
+}
+
+export function removeAlbumFts(albumId: string): void {
+  db.prepare('DELETE FROM albums_fts WHERE album_id = ?').run(albumId);
+}
+
+export function rebuildAllAlbumFts(): void {
+  db.exec('BEGIN');
+  try {
+    db.exec('DELETE FROM albums_fts');
+    db.exec(`
+      INSERT INTO albums_fts (album_id, title, description, category, tags_text, people_text)
+      SELECT
+        a.id,
+        a.title,
+        a.description,
+        a.category,
+        COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM album_tags t WHERE t.album_id = a.id), ''),
+        COALESCE((
+          SELECT GROUP_CONCAT(p.name, ' ')
+          FROM album_people ap
+          INNER JOIN people p ON p.id = ap.person_id
+          WHERE ap.album_id = a.id
+        ), '')
+      FROM albums a
+    `);
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    throw err;
+  }
 }
 
 export function logAdminAction(

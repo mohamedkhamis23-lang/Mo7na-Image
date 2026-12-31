@@ -9,7 +9,7 @@ import type {
   ReactionKey,
   SortMode,
 } from '../types';
-import { getAdminToken, type SiteSettings } from './adminApi';
+import { getAdminToken, type CategorySummary, type SiteSettings } from './adminApi';
 import { withBase } from '../utils/paths';
 
 export interface PublicSettingsResponse {
@@ -25,9 +25,21 @@ export async function fetchPublicSettings(): Promise<PublicSettingsResponse> {
   return res.json();
 }
 
+export async function fetchCategories(): Promise<{ categories: CategorySummary[] }> {
+  const res = await fetch(withBase('/api/categories'));
+  if (!res.ok) {
+    throw new Error('تعذر تحميل التصنيفات.');
+  }
+  return res.json();
+}
+
 export interface AlbumsResponse {
   albums: GalleryAlbum[];
   total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
   stats: {
     albums: number;
     photos: number;
@@ -49,6 +61,11 @@ export async function fetchAlbums(params?: {
   tag?: string | null;
   person?: string | null;
   sort?: SortMode;
+  featured?: boolean;
+  minPhotos?: number;
+  ids?: string[];
+  page?: number;
+  limit?: number;
 }): Promise<AlbumsResponse> {
   const qs = new URLSearchParams();
   if (params?.q?.trim()) qs.set('q', params.q.trim());
@@ -56,6 +73,11 @@ export async function fetchAlbums(params?: {
   if (params?.tag) qs.set('tag', params.tag);
   if (params?.person) qs.set('person', params.person);
   if (params?.sort) qs.set('sort', params.sort);
+  if (params?.featured) qs.set('featured', 'true');
+  if (params?.minPhotos) qs.set('minPhotos', String(params.minPhotos));
+  if (params?.ids && params.ids.length > 0) qs.set('ids', params.ids.join(','));
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
 
   const query = qs.toString();
   const res = await fetch(withBase(`/api/albums${query ? `?${query}` : ''}`));
@@ -73,10 +95,54 @@ export async function fetchAlbumBySlug(slug: string): Promise<AlbumDetailRespons
   return res.json();
 }
 
-export async function fetchPeople(): Promise<{ people: PersonSummary[] }> {
-  const res = await fetch(withBase('/api/people'));
+export interface PaginatedPeopleResponse {
+  people: PersonSummary[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export async function fetchPeople(params?: {
+  q?: string;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedPeopleResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set('q', params.q.trim());
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  const res = await fetch(withBase(`/api/people${query ? `?${query}` : ''}`));
   if (!res.ok) {
     throw new Error('تعذر تحميل قائمة الشخصيات.');
+  }
+  return res.json();
+}
+
+export interface PaginatedTagsResponse {
+  tags: { tag: string; count: number }[];
+  total: number;
+  page: number;
+  limit: number;
+  totalPages: number;
+  hasMore: boolean;
+}
+
+export async function fetchTags(params?: {
+  q?: string;
+  page?: number;
+  limit?: number;
+}): Promise<PaginatedTagsResponse> {
+  const qs = new URLSearchParams();
+  if (params?.q?.trim()) qs.set('q', params.q.trim());
+  if (params?.page) qs.set('page', String(params.page));
+  if (params?.limit) qs.set('limit', String(params.limit));
+  const query = qs.toString();
+  const res = await fetch(withBase(`/api/tags${query ? `?${query}` : ''}`));
+  if (!res.ok) {
+    throw new Error('تعذر تحميل الوسوم.');
   }
   return res.json();
 }

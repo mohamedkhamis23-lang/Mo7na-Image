@@ -16,6 +16,7 @@ import {
   Lightning,
 } from '@phosphor-icons/react';
 import { ActiveTab, GalleryAlbum } from '../types';
+import { fetchAlbums } from '../services/api';
 import { resolveAssetUrl } from '../utils/paths';
 
 interface NavbarProps {
@@ -64,8 +65,31 @@ export const Navbar: React.FC<NavbarProps> = ({
   onResetHome,
 }) => {
   const [searchFocused, setSearchFocused] = useState(false);
+  const [remoteSuggestions, setRemoteSuggestions] = useState<GalleryAlbum[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const dropdownRef = useRef<HTMLDivElement>(null);
+
+  // Server-side FTS5 search for quick dropdown suggestions (scales to 50,000+ albums)
+  useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q || !searchFocused) {
+      setRemoteSuggestions([]);
+      return;
+    }
+    let cancelled = false;
+    const t = window.setTimeout(async () => {
+      try {
+        const res = await fetchAlbums({ q, page: 1, limit: 5 });
+        if (!cancelled) setRemoteSuggestions(res.albums);
+      } catch {
+        // fallback handled below
+      }
+    }, 180);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
+  }, [searchQuery, searchFocused]);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -93,17 +117,19 @@ export const Navbar: React.FC<NavbarProps> = ({
   }, []);
 
   const suggestions = searchQuery.trim()
-    ? albums
-        .filter((a) => {
-          const q = searchQuery.trim().toLowerCase();
-          return (
-            a.title.toLowerCase().includes(q) ||
-            a.category.toLowerCase().includes(q) ||
-            a.tags.some((t) => t.toLowerCase().includes(q)) ||
-            a.people.some((p) => p.toLowerCase().includes(q))
-          );
-        })
-        .slice(0, 5)
+    ? remoteSuggestions.length > 0
+      ? remoteSuggestions
+      : albums
+          .filter((a) => {
+            const q = searchQuery.trim().toLowerCase();
+            return (
+              a.title.toLowerCase().includes(q) ||
+              a.category.toLowerCase().includes(q) ||
+              a.tags.some((t) => t.toLowerCase().includes(q)) ||
+              a.people.some((p) => p.toLowerCase().includes(q))
+            );
+          })
+          .slice(0, 5)
     : [];
 
   const navItems: {

@@ -66,7 +66,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
             onOpenAlbum(album);
           }
         }}
-        aria-label={`فتح ألبوم ${album.title} (${album.photos.length} صورة)`}
+        aria-label={`فتح ألبوم ${album.title} (${album.photoCount ?? album.photos.length} صورة)`}
       >
         <img
           src={resolveAssetUrl(activeImage)}
@@ -94,7 +94,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
         {/* Top-Right Badge: Photo Count */}
         <div className="absolute right-2.5 top-2.5 flex items-center gap-1 rounded-lg bg-black/65 px-2 py-1 text-[11px] font-bold text-white backdrop-blur-sm">
           <Images size={13} weight="bold" aria-hidden="true" />
-          <span className="tabular-nums-ar">{album.photos.length} صورة</span>
+          <span className="tabular-nums-ar">{album.photoCount ?? album.photos.length} صورة</span>
         </div>
 
         {/* Top-Left: Favorite Toggle */}

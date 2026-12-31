@@ -26,7 +26,16 @@ export interface GalleryAlbum {
   isUserCreated?: boolean;
   sourceWebsite?: string;
   sourceUrl?: string;
+  photoCount?: number;
   photos: PhotoItem[];
+}
+
+export interface PaginationMeta {
+  page: number;
+  limit: number;
+  total: number;
+  totalPages: number;
+  hasMore: boolean;
 }
 
 export interface PersonSummary {

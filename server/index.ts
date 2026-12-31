@@ -23,12 +23,12 @@ import {
   getExplorePhotos,
   getFollowedUpdates,
   getPersonalizedRecommendations,
-  getPopularTags,
   getRandomAlbum,
   getStats,
-  listAlbums,
+  listAlbumsPaginated,
   listCategories,
-  listPeople,
+  listPeoplePaginated,
+  listTagsPaginated,
   recordAnalyticsEvent,
   toggleAlbumReaction,
   toggleLikeAlbum,
@@ -221,8 +221,11 @@ function buildCoreRouter(): Router {
     res.json({ categories: listCategories() });
   });
 
-  router.get('/api/people', (_req, res) => {
-    res.json({ people: listPeople() });
+  router.get('/api/people', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 24;
+    res.json(listPeoplePaginated({ q, page, limit }));
   });
 
   // Health & stats
@@ -235,25 +238,50 @@ function buildCoreRouter(): Router {
     });
   });
 
-  // List albums with optional search, category, tag, person, and sort
+  // Paginated list of albums with optional FTS5 search, category, tag, person, minPhotos, ids, and sort
   router.get('/api/albums', (req, res) => {
     const q = typeof req.query.q === 'string' ? req.query.q : undefined;
     const category = typeof req.query.category === 'string' ? req.query.category : undefined;
     const tag = typeof req.query.tag === 'string' ? req.query.tag : undefined;
     const person = typeof req.query.person === 'string' ? req.query.person : undefined;
     const sort = typeof req.query.sort === 'string' ? (req.query.sort as SortMode) : 'popular';
+    const featured = req.query.featured === 'true';
+    const minPhotos = Number(req.query.minPhotos) || undefined;
+    const ids =
+      typeof req.query.ids === 'string' && req.query.ids.trim()
+        ? req.query.ids
+            .split(',')
+            .map((s) => s.trim())
+            .filter(Boolean)
+        : undefined;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || getSiteSettings().albumsPerPage || 24;
 
-    const albums = listAlbums({ q, category, tag, person, sort });
+    const result = listAlbumsPaginated({
+      q,
+      category,
+      tag,
+      person,
+      sort,
+      featured,
+      minPhotos,
+      ids,
+      page,
+      limit,
+      mode: 'summary',
+    });
     res.json({
-      albums,
-      total: albums.length,
+      ...result,
       stats: getStats(),
     });
   });
 
-  // Popular tags
-  router.get('/api/tags', (_req, res) => {
-    res.json({ tags: getPopularTags() });
+  // Paginated popular tags
+  router.get('/api/tags', (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+    const page = Number(req.query.page) || 1;
+    const limit = Number(req.query.limit) || 40;
+    res.json(listTagsPaginated({ q, page, limit }));
   });
 
   // Single album by slug (increments view count + tracks 7-day trending analytics)
@@ -393,7 +421,8 @@ function buildCoreRouter(): Router {
 
   // Delete an album and remove any locally uploaded files (Admin only)
   router.delete('/api/albums/:id', requireAdmin, (req, res) => {
-    const { deleted, uploadPaths } = deleteAlbum(req.params.id);
+    const id = String(req.params.id || '');
+    const { deleted, uploadPaths } = deleteAlbum(id);
     if (!deleted) {
       res.status(404).json({ error: 'الألبوم غير موجود.' });
       return;
@@ -405,7 +434,7 @@ function buildCoreRouter(): Router {
       fs.rmSync(fullPath, { force: true });
     }
 
-    res.json({ ok: true, id: req.params.id });
+    res.json({ ok: true, id });
   });
 
   // Production static frontend serving (when dist/ exists)

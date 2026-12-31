@@ -243,7 +243,9 @@ export async function submitIndexNowUrls(
 
 export async function submitAllSiteUrlsToIndexNow(): Promise<IndexNowSubmissionResult> {
   const albumSlugs = (
-    db.prepare('SELECT slug FROM albums ORDER BY created_at DESC').all() as unknown as {
+    db
+      .prepare('SELECT slug FROM albums ORDER BY created_at DESC LIMIT 9999')
+      .all() as unknown as {
       slug: string;
     }[]
   ).map((r) => `/album/${encodeURIComponent(r.slug)}`);

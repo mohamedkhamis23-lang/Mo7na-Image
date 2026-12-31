@@ -22,10 +22,11 @@ import type {
   ViewMode,
   ViewingProgressMap,
 } from './types';
-import { CATEGORIES as DEFAULT_CATEGORIES, extractPopularTags } from './data/galleries';
+import { CATEGORIES as DEFAULT_CATEGORIES } from './data/galleries';
 import {
   fetchAlbumBySlug,
   fetchAlbums,
+  fetchCategories,
   fetchDiscover,
   fetchExplorePhotos,
   fetchFollowUpdates,
@@ -33,10 +34,16 @@ import {
   fetchPublicSettings,
   fetchRandomAlbum,
   fetchRecommendations,
+  fetchTags,
   toggleAlbumLike,
   trackAnalyticsEvent,
 } from './services/api';
-import { adminApi, getAdminToken, type SiteSettings } from './services/adminApi';
+import {
+  adminApi,
+  getAdminToken,
+  type CategorySummary,
+  type SiteSettings,
+} from './services/adminApi';
 import { ensureGoogleAnalyticsLoaded, trackPageView } from './utils/analytics';
 import {
   STORAGE_EXPLORER_STATS_KEY,
@@ -105,8 +112,23 @@ function getSlugFromLocation(): string | null {
 
 export default function App() {
   const [albums, setAlbums] = useState<GalleryAlbum[]>([]);
+  const [savedAlbums, setSavedAlbums] = useState<GalleryAlbum[]>([]);
   const [people, setPeople] = useState<PersonSummary[]>([]);
   const [categories, setCategories] = useState<string[]>(DEFAULT_CATEGORIES);
+  const [categorySummaries, setCategorySummaries] = useState<CategorySummary[]>([]);
+  const [popularTags, setPopularTags] = useState<string[]>([]);
+  const [globalStats, setGlobalStats] = useState({
+    albums: 0,
+    photos: 0,
+    tags: 0,
+    people: 0,
+  });
+  const [catalogPage, setCatalogPage] = useState(1);
+  const [catalogTotal, setCatalogTotal] = useState(0);
+  const [catalogHasMore, setCatalogHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [activeAlbumDetail, setActiveAlbumDetail] = useState<GalleryAlbum | null>(null);
+  const [activeAlbumRelated, setActiveAlbumRelated] = useState<GalleryAlbum[]>([]);
   const [siteSettings, setSiteSettings] = useState<SiteSettings>({
     siteName: 'مَعرِض',
     siteTagline: 'ألبومات وصور عربية عالية الدقة',
@@ -150,7 +172,13 @@ export default function App() {
   const [sortMode, setSortMode] = useState<SortMode>('popular');
   const [bigOnlyFilter, setBigOnlyFilter] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('grid-dense');
-  const [visibleLimit, setVisibleLimit] = useState(15);
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // Debounce search query for server-side FTS5 pagination
+  useEffect(() => {
+    const t = window.setTimeout(() => setDebouncedSearch(searchQuery.trim()), 240);
+    return () => window.clearTimeout(t);
+  }, [searchQuery]);
 
   // Persisted User Engagement & Collection State (zero-login)
   const [favoriteAlbumIds, setFavoriteAlbumIds] = useState<Set<string>>(() =>
@@ -241,41 +269,121 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', onBeforeInstall);
   }, []);
 
+  const pageSize = Math.max(12, siteSettings.albumsPerPage || 24);
+
+  const loadCatalogPage = useCallback(
+    async (pageNum: number, append: boolean) => {
+      if (append) setLoadingMore(true);
+      else setLoadingAlbums(true);
+      try {
+        const res = await fetchAlbums({
+          q: debouncedSearch || undefined,
+          category: selectedCategory,
+          tag: selectedTag,
+          person: selectedPerson,
+          sort: sortMode,
+          minPhotos: bigOnlyFilter ? 12 : undefined,
+          page: pageNum,
+          limit: pageSize,
+        });
+        setApiConnected(true);
+        setCatalogPage(res.page);
+        setCatalogTotal(res.total);
+        setCatalogHasMore(res.hasMore);
+        if (res.stats) setGlobalStats(res.stats);
+        setAlbums((prev) => {
+          if (!append) return res.albums;
+          const seen = new Set(prev.map((a) => a.id));
+          const merged = [...prev];
+          for (const item of res.albums) {
+            if (!seen.has(item.id)) {
+              seen.add(item.id);
+              merged.push(item);
+            }
+          }
+          return merged;
+        });
+      } catch {
+        if (!append) setApiConnected(false);
+      } finally {
+        setLoadingAlbums(false);
+        setLoadingMore(false);
+      }
+    },
+    [
+      debouncedSearch,
+      selectedCategory,
+      selectedTag,
+      selectedPerson,
+      sortMode,
+      bigOnlyFilter,
+      pageSize,
+    ]
+  );
+
   const refreshSiteData = useCallback(async () => {
     try {
-      const [albumsData, settingsData, peopleData, discoverRes] = await Promise.all([
-        fetchAlbums(),
+      const [settingsData, catRes, tagsRes, peopleRes, discoverRes] = await Promise.all([
         fetchPublicSettings(),
-        fetchPeople(),
+        fetchCategories().catch(() => null),
+        fetchTags({ page: 1, limit: 36 }).catch(() => null),
+        fetchPeople({ page: 1, limit: 30 }).catch(() => null),
         fetchDiscover().catch(() => null),
       ]);
-      if (Array.isArray(albumsData.albums)) {
-        setAlbums(albumsData.albums);
-        setApiConnected(true);
-      }
       if (settingsData.settings) {
         setSiteSettings(settingsData.settings);
-        setVisibleLimit(settingsData.settings.albumsPerPage || 15);
       }
       if (Array.isArray(settingsData.categories) && settingsData.categories.length > 0) {
         setCategories(settingsData.categories);
       }
-      if (Array.isArray(peopleData.people)) {
-        setPeople(peopleData.people);
+      if (catRes?.categories) {
+        setCategorySummaries(catRes.categories);
+      }
+      if (tagsRes?.tags) {
+        setPopularTags(tagsRes.tags.map((t) => t.tag));
+      }
+      if (peopleRes?.people) {
+        setPeople(peopleRes.people);
       }
       if (discoverRes) {
         setDiscoverData(discoverRes);
       }
     } catch {
-      setApiConnected(false);
-    } finally {
-      setLoadingAlbums(false);
+      // ignore metadata refresh failure
     }
-  }, []);
+    await loadCatalogPage(1, false);
+  }, [loadCatalogPage]);
 
   useEffect(() => {
     refreshSiteData();
-  }, [refreshSiteData]);
+  }, []);
+
+  // Re-query server page 1 whenever search/filters/sort change
+  useEffect(() => {
+    loadCatalogPage(1, false);
+  }, [loadCatalogPage]);
+
+  // Fetch saved albums by ID when opening "My Collection" so saved albums from any page always appear
+  const favIdsKey = useMemo(() => [...favoriteAlbumIds].sort().join(','), [favoriteAlbumIds]);
+  useEffect(() => {
+    if (activeTab !== 'favorites' && Object.keys(viewingProgress).length === 0) return;
+    const neededIds = Array.from(
+      new Set([...favoriteAlbumIds, ...Object.keys(viewingProgress)])
+    ).slice(0, 120);
+    if (neededIds.length === 0) {
+      setSavedAlbums([]);
+      return;
+    }
+    let cancelled = false;
+    fetchAlbums({ ids: neededIds, page: 1, limit: 100 })
+      .then((res) => {
+        if (!cancelled) setSavedAlbums(res.albums);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab, favIdsKey, viewingProgress]);
 
   useEffect(() => {
     document.title =
@@ -384,14 +492,20 @@ export default function App() {
     return () => window.clearTimeout(t);
   }, [toastMessage]);
 
-  // Increment view counter & hydrate album reactions + comments when opening an album
+  // Fetch full album details (ALL photos + SQL-scored related albums + reactions + comments) when opening an album
   useEffect(() => {
-    if (!selectedAlbumSlug || !apiConnected) return;
+    if (!selectedAlbumSlug) {
+      setActiveAlbumDetail(null);
+      setActiveAlbumRelated([]);
+      return;
+    }
     let cancelled = false;
     (async () => {
       try {
         const res = await fetchAlbumBySlug(selectedAlbumSlug);
         if (!cancelled && res.album) {
+          setActiveAlbumDetail(res.album);
+          setActiveAlbumRelated(res.related || []);
           setAlbums((prev) => prev.map((a) => (a.id === res.album.id ? res.album : a)));
           if (res.reactions) {
             setAlbumReactionsMap((prev) => ({ ...prev, [res.album.id]: res.reactions! }));
@@ -407,7 +521,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [selectedAlbumSlug, apiConnected]);
+  }, [selectedAlbumSlug]);
 
   // Fetch personalized "Because You Viewed…" recommendations
   const seedKey = useMemo(() => {
@@ -518,12 +632,17 @@ export default function App() {
     };
   }, []);
 
-  const popularTags = useMemo(() => extractPopularTags(albums), [albums]);
-
-  const selectedAlbum = useMemo(
-    () => (selectedAlbumSlug ? albums.find((a) => a.slug === selectedAlbumSlug) ?? null : null),
-    [albums, selectedAlbumSlug]
-  );
+  const selectedAlbum = useMemo(() => {
+    if (!selectedAlbumSlug) return null;
+    if (activeAlbumDetail && activeAlbumDetail.slug === selectedAlbumSlug) {
+      return activeAlbumDetail;
+    }
+    return (
+      albums.find((a) => a.slug === selectedAlbumSlug) ??
+      savedAlbums.find((a) => a.slug === selectedAlbumSlug) ??
+      null
+    );
+  }, [albums, savedAlbums, selectedAlbumSlug, activeAlbumDetail]);
 
   // Record streak & viewing history whenever an album is opened
   const recordViewingAlbum = useCallback(
@@ -960,7 +1079,9 @@ export default function App() {
   };
 
   const continueViewingList = useMemo(() => {
-    const albumMap = new Map(albums.map((a) => [a.id, a]));
+    const albumMap = new Map<string, GalleryAlbum>();
+    for (const a of savedAlbums) albumMap.set(a.id, a);
+    for (const a of albums) albumMap.set(a.id, a);
     return Object.values(viewingProgress)
       .filter((p) => p.percent > 0 && p.percent < 100)
       .sort((a, b) => b.lastViewedAt.localeCompare(a.lastViewedAt))
@@ -972,103 +1093,45 @@ export default function App() {
         (x): x is { album: GalleryAlbum; progress: ViewingProgressMap[string] } => x !== null
       )
       .slice(0, 3);
-  }, [albums, viewingProgress]);
-
-  const filteredAlbums = useMemo(() => {
-    let list = albums;
-
-    if (selectedCategory) {
-      list = list.filter((a) => a.category === selectedCategory);
-    }
-
-    if (selectedTag) {
-      list = list.filter((a) => a.tags.includes(selectedTag));
-    }
-
-    if (selectedPerson) {
-      list = list.filter((a) => a.people.includes(selectedPerson));
-    }
-
-    const q = searchQuery.trim().toLowerCase();
-    if (q) {
-      list = list.filter(
-        (a) =>
-          a.title.toLowerCase().includes(q) ||
-          a.description.toLowerCase().includes(q) ||
-          a.category.toLowerCase().includes(q) ||
-          a.people.some((p) => p.toLowerCase().includes(q)) ||
-          a.tags.some((t) => t.toLowerCase().includes(q))
-      );
-    }
-
-    const sorted = [...list];
-    if (bigOnlyFilter) {
-      sorted.sort((a, b) => b.photos.length - a.photos.length || b.views - a.views);
-      return sorted;
-    }
-
-    switch (sortMode) {
-      case 'popular':
-        sorted.sort((a, b) => b.views - a.views);
-        break;
-      case 'newest':
-        sorted.sort((a, b) => b.publishedAt.localeCompare(a.publishedAt));
-        break;
-      case 'top-rated':
-        sorted.sort((a, b) => b.rating - a.rating || b.likes - a.likes);
-        break;
-      case 'trending':
-        sorted.sort((a, b) => (b.featured ? 1 : 0) - (a.featured ? 1 : 0) || b.likes - a.likes);
-        break;
-    }
-
-    return sorted;
-  }, [albums, selectedCategory, selectedTag, selectedPerson, searchQuery, sortMode, bigOnlyFilter]);
+  }, [albums, savedAlbums, viewingProgress]);
 
   const relatedAlbums = useMemo(() => {
     if (!selectedAlbum) return [];
-    return albums
-      .filter((a) => a.id !== selectedAlbum.id)
-      .map((a) => {
-        let score = 0;
-        if (a.category === selectedAlbum.category) score += 3;
-        for (const p of a.people) {
-          if (selectedAlbum.people.includes(p)) score += 4;
-        }
-        for (const t of a.tags) {
-          if (selectedAlbum.tags.includes(t)) score += 2;
-        }
-        return { album: a, score };
-      })
-      .sort((a, b) => b.score - a.score || b.album.views - a.album.views)
-      .slice(0, 5)
-      .map((x) => x.album);
-  }, [albums, selectedAlbum]);
+    if (activeAlbumRelated.length > 0 && activeAlbumDetail?.id === selectedAlbum.id) {
+      return activeAlbumRelated;
+    }
+    return albums.filter((a) => a.id !== selectedAlbum.id).slice(0, 5);
+  }, [albums, selectedAlbum, activeAlbumRelated, activeAlbumDetail]);
 
-  const totalPhotosCount = useMemo(
-    () => albums.reduce((sum, a) => sum + a.photos.length, 0),
-    [albums]
-  );
+  const visibleAlbums = albums;
+  const hasMore = catalogHasMore;
 
-  const visibleAlbums = filteredAlbums.slice(0, visibleLimit);
-  const hasMore = visibleLimit < filteredAlbums.length;
-
-  // Infinite scroll observer on the discovery grid
+  // Infinite scroll observer loads next server page
   useEffect(() => {
-    if (!hasMore || activeTab !== 'discover' || selectedAlbum) return;
+    if (!hasMore || loadingMore || loadingAlbums || activeTab !== 'discover' || selectedAlbum) {
+      return;
+    }
     const node = loadMoreSentinelRef.current;
     if (!node || typeof IntersectionObserver === 'undefined') return;
     const observer = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleLimit((n) => n + (siteSettings.albumsPerPage || 15));
+          loadCatalogPage(catalogPage + 1, true);
         }
       },
       { rootMargin: '280px' }
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, activeTab, selectedAlbum, siteSettings.albumsPerPage]);
+  }, [
+    hasMore,
+    loadingMore,
+    loadingAlbums,
+    activeTab,
+    selectedAlbum,
+    catalogPage,
+    loadCatalogPage,
+  ]);
 
   const isCleanDiscoverHome =
     activeTab === 'discover' &&
@@ -1124,7 +1187,6 @@ export default function App() {
               onOpenAlbumView={openAlbum}
               onSettingsUpdated={(s) => {
                 setSiteSettings(s);
-                setVisibleLimit(s.albumsPerPage);
               }}
               onDataChanged={refreshSiteData}
               onNotify={showToast}
@@ -1162,8 +1224,7 @@ export default function App() {
           />
         ) : activeTab === 'categories' ? (
           <CategoriesView
-            albums={albums}
-            categories={categories}
+            categories={categorySummaries}
             onSelectCategory={(cat) => handleSelectCategory(cat)}
           />
         ) : activeTab === 'people' ? (
@@ -1176,7 +1237,7 @@ export default function App() {
         ) : activeTab === 'favorites' ? (
           <MyCollectionView
             siteName={siteSettings.siteName}
-            albums={albums}
+            albums={savedAlbums.length > 0 ? savedAlbums : albums}
             favoriteAlbumIds={favoriteAlbumIds}
             favoritePhotoIds={favoritePhotoIds}
             viewingProgress={viewingProgress}
@@ -1241,40 +1302,40 @@ export default function App() {
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
-                      <p
-                        className="tabular-nums-ar font-display text-xl font-extrabold"
-                        style={{ color: 'var(--accent-text)' }}
+                        <p
+                          className="tabular-nums-ar font-display text-xl font-extrabold"
+                          style={{ color: 'var(--accent-text)' }}
+                        >
+                          {globalStats.albums || catalogTotal}
+                        </p>
+                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                          ألبوم مصور
+                        </p>
+                      </div>
+                      <div
+                        className="rounded-2xl border px-4 py-3 text-center"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
                       >
-                        {albums.length}
-                      </p>
-                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                        ألبوم مصور
-                      </p>
-                    </div>
-                    <div
-                      className="rounded-2xl border px-4 py-3 text-center"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                        {totalPhotosCount}
-                      </p>
-                      <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                        صورة
-                      </p>
-                    </div>
-                    <div
-                      className="rounded-2xl border px-4 py-3 text-center"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      <p className="tabular-nums-ar font-display text-xl font-extrabold">
-                        {people.length}
-                      </p>
+                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
+                          {globalStats.photos}
+                        </p>
+                        <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                          صورة
+                        </p>
+                      </div>
+                      <div
+                        className="rounded-2xl border px-4 py-3 text-center"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <p className="tabular-nums-ar font-display text-xl font-extrabold">
+                          {globalStats.people}
+                        </p>
                       <p className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
                         شخصية وموديل
                       </p>
@@ -1349,7 +1410,7 @@ export default function App() {
                 onClearPerson={() => setSelectedPerson(null)}
                 searchQuery={searchQuery}
                 onClearSearch={() => setSearchQuery('')}
-                totalCount={filteredAlbums.length}
+                totalCount={catalogTotal}
               />
             </div>
 
@@ -1394,15 +1455,20 @@ export default function App() {
                   <div ref={loadMoreSentinelRef} className="flex justify-center pt-4">
                     <button
                       type="button"
-                      onClick={() => setVisibleLimit((n) => n + siteSettings.albumsPerPage)}
-                      className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border px-7 py-3 text-sm font-bold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
+                      disabled={loadingMore}
+                      onClick={() => loadCatalogPage(catalogPage + 1, true)}
+                      className="inline-flex cursor-pointer items-center gap-2 rounded-2xl border px-7 py-3 text-sm font-bold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)] disabled:opacity-60"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
                       <Images size={18} weight="duotone" />
-                      <span>عرض المزيد من الألبومات</span>
+                      <span>
+                        {loadingMore
+                          ? 'جاري تحميل المزيد...'
+                          : `عرض المزيد (${visibleAlbums.length} من ${catalogTotal})`}
+                      </span>
                     </button>
                   </div>
                 )}

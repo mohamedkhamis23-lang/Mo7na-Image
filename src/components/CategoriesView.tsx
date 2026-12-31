@@ -1,17 +1,15 @@
 import React from 'react';
 import { Images, ArrowLeft } from '@phosphor-icons/react';
-import { GalleryAlbum } from '../types';
+import { CategorySummary } from '../services/adminApi';
 import { formatCompactNumber } from '../utils/format';
 import { resolveAssetUrl } from '../utils/paths';
 
 interface CategoriesViewProps {
-  albums: GalleryAlbum[];
-  categories: string[];
+  categories: CategorySummary[];
   onSelectCategory: (cat: string) => void;
 }
 
 export const CategoriesView: React.FC<CategoriesViewProps> = ({
-  albums,
   categories,
   onSelectCategory,
 }) => {
@@ -26,16 +24,13 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
         {categories.map((cat) => {
-          const catAlbums = albums.filter((a) => a.category === cat);
-          const totalPhotos = catAlbums.reduce((sum, a) => sum + a.photos.length, 0);
-          const totalViews = catAlbums.reduce((sum, a) => sum + a.views, 0);
-          const thumbs = catAlbums.slice(0, 3).map((a) => a.coverImage);
+          const thumbs = cat.samples ?? [];
 
           return (
             <button
-              key={cat}
+              key={cat.id}
               type="button"
-              onClick={() => onSelectCategory(cat)}
+              onClick={() => onSelectCategory(cat.name)}
               className="surface-card group flex cursor-pointer flex-col overflow-hidden rounded-2xl text-right"
             >
               {/* Collage Header */}
@@ -80,7 +75,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                 />
 
                 <div className="absolute inset-x-3.5 bottom-3 flex items-end justify-between text-white">
-                  <h2 className="font-display text-lg font-extrabold">{cat}</h2>
+                  <h2 className="font-display text-lg font-extrabold">{cat.name}</h2>
                   <span className="flex h-8 w-8 items-center justify-center rounded-full bg-white/20 backdrop-blur-sm transition-transform group-hover:-translate-x-1">
                     <ArrowLeft size={16} weight="bold" />
                   </span>
@@ -94,10 +89,10 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   style={{ color: 'var(--text-secondary)' }}
                 >
                   <Images size={15} weight="duotone" style={{ color: 'var(--accent)' }} />
-                  {catAlbums.length} ألبومات • {totalPhotos} صورة
+                  {cat.albumCount} ألبومات • {cat.photoCount} صورة
                 </span>
                 <span className="tabular-nums-ar" style={{ color: 'var(--text-muted)' }}>
-                  {formatCompactNumber(totalViews)} مشاهدة
+                  {formatCompactNumber(cat.totalViews)} مشاهدة
                 </span>
               </div>
             </button>

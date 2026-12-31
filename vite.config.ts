@@ -28,7 +28,7 @@ export default defineConfig({
         target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
-      [`${basePath}/sitemap.xml`]: {
+      [`^${basePath}/sitemap.*\\.xml$`]: {
         target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },

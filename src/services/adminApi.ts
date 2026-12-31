@@ -42,6 +42,7 @@ export interface CategorySummary {
   albumCount: number;
   photoCount: number;
   totalViews: number;
+  samples?: string[];
 }
 
 export interface AuditLogItem {
@@ -268,6 +269,8 @@ export const adminApi = {
     person?: string;
     sort?: SortMode;
     featured?: boolean;
+    page?: number;
+    limit?: number;
   }) => {
     const qs = new URLSearchParams();
     if (params?.q?.trim()) qs.set('q', params.q.trim());
@@ -275,11 +278,21 @@ export const adminApi = {
     if (params?.person) qs.set('person', params.person);
     if (params?.sort) qs.set('sort', params.sort);
     if (params?.featured) qs.set('featured', 'true');
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
     const qStr = qs.toString();
-    return adminFetch<{ albums: GalleryAlbum[]; total: number }>(
-      `/api/admin/albums${qStr ? `?${qStr}` : ''}`
-    );
+    return adminFetch<{
+      albums: GalleryAlbum[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      hasMore: boolean;
+    }>(`/api/admin/albums${qStr ? `?${qStr}` : ''}`);
   },
+
+  getAlbum: (id: string) =>
+    adminFetch<{ album: GalleryAlbum }>(`/api/admin/albums/${encodeURIComponent(id)}`),
 
   createAlbum: (payload: CreateAdminAlbumPayload) => {
     const form = new FormData();
@@ -337,8 +350,22 @@ export const adminApi = {
       method: 'DELETE',
     }),
 
-  // People / Models / Actors
-  listPeople: () => adminFetch<{ people: PersonSummary[] }>('/api/admin/people'),
+  // People / Models / Actors (Paginated)
+  listPeople: (params?: { q?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qStr = qs.toString();
+    return adminFetch<{
+      people: PersonSummary[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      hasMore: boolean;
+    }>(`/api/admin/people${qStr ? `?${qStr}` : ''}`);
+  },
 
   createPerson: (name: string, bio = '') =>
     adminFetch<{ person: PersonSummary; people: PersonSummary[] }>('/api/admin/people', {
@@ -376,7 +403,21 @@ export const adminApi = {
       method: 'DELETE',
     }),
 
-  listTags: () => adminFetch<{ tags: { tag: string; count: number }[] }>('/api/admin/tags'),
+  listTags: (params?: { q?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qStr = qs.toString();
+    return adminFetch<{
+      tags: { tag: string; count: number }[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      hasMore: boolean;
+    }>(`/api/admin/tags${qStr ? `?${qStr}` : ''}`);
+  },
 
   renameTag: (oldTag: string, newTag: string) =>
     adminFetch<{ ok: boolean; affected: number; tags: { tag: string; count: number }[] }>(
@@ -390,7 +431,21 @@ export const adminApi = {
       { method: 'DELETE' }
     ),
 
-  listMedia: () => adminFetch<{ items: MediaFileItem[] }>('/api/admin/media'),
+  listMedia: (params?: { q?: string; page?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q?.trim()) qs.set('q', params.q.trim());
+    if (params?.page) qs.set('page', String(params.page));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const qStr = qs.toString();
+    return adminFetch<{
+      items: MediaFileItem[];
+      total: number;
+      page: number;
+      limit: number;
+      totalPages: number;
+      hasMore: boolean;
+    }>(`/api/admin/media${qStr ? `?${qStr}` : ''}`);
+  },
 
   uploadMedia: (files: File[]) => {
     const form = new FormData();

@@ -93,7 +93,7 @@ const CompactRailCard: React.FC<{
       )}
       <span className="tabular-nums-ar absolute left-2 top-2 inline-flex items-center gap-1 rounded-lg bg-black/65 px-2 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
         <Images size={11} weight="bold" aria-hidden="true" />
-        {album.photos.length}
+        {album.photoCount ?? album.photos.length}
       </span>
       {badge && (
         <span className="absolute bottom-2 right-2 inline-flex max-w-[88%] truncate rounded-full bg-black/75 px-2.5 py-0.5 text-[10px] font-bold text-amber-200 backdrop-blur-md">
@@ -307,7 +307,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
                     className="tabular-nums-ar truncate text-[11px] font-bold"
                     style={{ color: 'var(--accent-text)' }}
                   >
-                    صورة {progress.lastPhotoIndex + 1} من {album.photos.length} •{' '}
+                    صورة {progress.lastPhotoIndex + 1} من {album.photoCount ?? album.photos.length} •{' '}
                     {progress.percent}%
                   </p>
                   <p className="font-display truncate text-sm font-extrabold group-hover:underline">
@@ -456,7 +456,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
                   <span>ألبوم اليوم المختار</span>
                 </span>
                 <span className="tabular-nums-ar text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                  {discover.albumOfTheDay.category} • {discover.albumOfTheDay.photos.length} صورة •{' '}
+                  {discover.albumOfTheDay.category} • {discover.albumOfTheDay.photoCount ?? discover.albumOfTheDay.photos.length} صورة •{' '}
                   {formatCompactNumber(discover.albumOfTheDay.views)} مشاهدة
                 </span>
               </div>

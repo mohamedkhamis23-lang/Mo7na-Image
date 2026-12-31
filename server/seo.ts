@@ -95,8 +95,65 @@ export function registerSeoRoutes(router: Router): void {
     res.type('text/plain; charset=utf-8').send(body);
   });
 
-  // 3. Google & Bing XML Image Sitemap
+const SITEMAP_ALBUMS_PER_SHARD = 1000;
+
+  // 3. Sharded Sitemap Index (scales cleanly to 50,000+ albums & 1,000,000+ images)
   router.get('/sitemap.xml', (req, res) => {
+    const baseUrl = getPublicBaseUrl(req);
+    const nowIso = new Date().toISOString();
+    const totalAlbums = (
+      db
+        .prepare(
+          "SELECT COUNT(*) as c FROM albums WHERE scheduled_at IS NULL OR scheduled_at <= datetime('now')"
+        )
+        .get() as unknown as { c: number }
+    ).c;
+
+    const shardCount = Math.max(1, Math.ceil(totalAlbums / SITEMAP_ALBUMS_PER_SHARD));
+    const entries: string[] = [
+      `  <sitemap>\n    <loc>${escapeXml(`${baseUrl}/sitemap-static.xml`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n  </sitemap>`,
+    ];
+
+    for (let page = 1; page <= shardCount; page++) {
+      entries.push(
+        `  <sitemap>\n    <loc>${escapeXml(`${baseUrl}/sitemap-albums-${page}.xml`)}</loc>\n    <lastmod>${nowIso}</lastmod>\n  </sitemap>`
+      );
+    }
+
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      ...entries,
+      '</sitemapindex>',
+    ].join('\n');
+
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/xml; charset=utf-8').send(xml);
+  });
+
+  // 3a. Static sitemap shard (Home)
+  router.get('/sitemap-static.xml', (req, res) => {
+    const baseUrl = getPublicBaseUrl(req);
+    const nowIso = new Date().toISOString();
+    const xml = [
+      '<?xml version="1.0" encoding="UTF-8"?>',
+      '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">',
+      '  <url>',
+      `    <loc>${escapeXml(`${baseUrl}/`)}</loc>`,
+      `    <lastmod>${nowIso}</lastmod>`,
+      '    <changefreq>daily</changefreq>',
+      '    <priority>1.0</priority>',
+      '  </url>',
+      '</urlset>',
+    ].join('\n');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.type('application/xml; charset=utf-8').send(xml);
+  });
+
+  // 3b. Album Image Sitemap shards: /sitemap-albums-1.xml, /sitemap-albums-2.xml, ...
+  router.get('/sitemap-albums-:page.xml', (req, res) => {
+    const page = Math.max(1, Number.parseInt(String(req.params.page || '1'), 10) || 1);
+    const offset = (page - 1) * SITEMAP_ALBUMS_PER_SHARD;
     const baseUrl = getPublicBaseUrl(req);
     const nowIso = new Date().toISOString();
 
@@ -104,9 +161,11 @@ export function registerSeoRoutes(router: Router): void {
       .prepare(
         `SELECT id, slug, title, cover_image as coverImage, published_at as publishedAt
          FROM albums
-         ORDER BY created_at DESC`
+         WHERE scheduled_at IS NULL OR scheduled_at <= datetime('now')
+         ORDER BY created_at DESC, id DESC
+         LIMIT ? OFFSET ?`
       )
-      .all() as unknown as {
+      .all(SITEMAP_ALBUMS_PER_SHARD, offset) as unknown as {
       id: string;
       slug: string;
       title: string;
@@ -114,27 +173,36 @@ export function registerSeoRoutes(router: Router): void {
       publishedAt: string;
     }[];
 
-    const photosStmt = db.prepare(
-      `SELECT src, caption FROM photos WHERE album_id = ? ORDER BY sort_order ASC LIMIT 50`
-    );
+    // Batch-load up to 15 photos per album using SQLite window function (zero N+1!)
+    const photosByAlbum = new Map<string, { src: string; caption: string }[]>();
+    if (albums.length > 0) {
+      const ids = albums.map((a) => a.id);
+      const ph = ids.map(() => '?').join(',');
+      const photoRows = db
+        .prepare(
+          `SELECT album_id, src, caption FROM (
+             SELECT album_id, src, caption,
+                    ROW_NUMBER() OVER (PARTITION BY album_id ORDER BY sort_order ASC) as rn
+             FROM photos
+             WHERE album_id IN (${ph})
+           ) WHERE rn <= 15`
+        )
+        .all(...ids) as unknown as { album_id: string; src: string; caption: string }[];
 
-    const urlEntries: string[] = [
-      [
-        '  <url>',
-        `    <loc>${escapeXml(`${baseUrl}/`)}</loc>`,
-        `    <lastmod>${nowIso}</lastmod>`,
-        '    <changefreq>daily</changefreq>',
-        '    <priority>1.0</priority>',
-        '  </url>',
-      ].join('\n'),
-    ];
+      for (const p of photoRows) {
+        const list = photosByAlbum.get(p.album_id) ?? [];
+        list.push({ src: p.src, caption: p.caption });
+        photosByAlbum.set(p.album_id, list);
+      }
+    }
 
+    const urlEntries: string[] = [];
     for (const album of albums) {
       const loc = `${baseUrl}/album/${encodeURIComponent(album.slug)}`;
       const lastmod = /^\d{4}-\d{2}-\d{2}/.test(album.publishedAt)
         ? new Date(album.publishedAt).toISOString()
         : nowIso;
-      const photos = photosStmt.all(album.id) as unknown as { src: string; caption: string }[];
+      const photos = photosByAlbum.get(album.id) ?? [];
 
       const imageTags = photos
         .map((p) => {

@@ -29,6 +29,8 @@ import {
   Users,
   GlobeHemisphereEast,
   PaperPlaneTilt,
+  CaretRight,
+  CaretLeft,
 } from '@phosphor-icons/react';
 import {
   adminApi,
@@ -103,16 +105,22 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [media, setMedia] = useState<MediaFileItem[]>([]);
   const [loading, setLoading] = useState(false);
 
-  // Albums filters & editor
+  // Albums filters, pagination & editor
   const [albumSearch, setAlbumSearch] = useState('');
   const [albumCategory, setAlbumCategory] = useState('all');
   const [albumFeaturedOnly, setAlbumFeaturedOnly] = useState(false);
+  const [albumPage, setAlbumPage] = useState(1);
+  const [albumTotal, setAlbumTotal] = useState(0);
+  const [albumTotalPages, setAlbumTotalPages] = useState(1);
   const [editingAlbum, setEditingAlbum] = useState<GalleryAlbum | null>(null);
 
-  // People management
+  // People management & pagination
   const [newPersonName, setNewPersonName] = useState('');
   const [newPersonBio, setNewPersonBio] = useState('');
   const [personSearch, setPersonSearch] = useState('');
+  const [peoplePage, setPeoplePage] = useState(1);
+  const [peopleTotal, setPeopleTotal] = useState(0);
+  const [peopleTotalPages, setPeopleTotalPages] = useState(1);
   const [editingPersonId, setEditingPersonId] = useState<number | null>(null);
   const [editingPersonName, setEditingPersonName] = useState('');
   const [editingPersonBio, setEditingPersonBio] = useState('');
@@ -122,12 +130,19 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [renamingCatId, setRenamingCatId] = useState<number | null>(null);
   const [renamingCatValue, setRenamingCatValue] = useState('');
 
-  // Tags management
+  // Tags management & pagination
   const [tagSearch, setTagSearch] = useState('');
+  const [tagsPage, setTagsPage] = useState(1);
+  const [tagsTotal, setTagsTotal] = useState(0);
+  const [tagsTotalPages, setTagsTotalPages] = useState(1);
   const [renamingTag, setRenamingTag] = useState<string | null>(null);
   const [renamingTagValue, setRenamingTagValue] = useState('');
 
-  // Media upload
+  // Media upload & pagination
+  const [mediaSearch, setMediaSearch] = useState('');
+  const [mediaPage, setMediaPage] = useState(1);
+  const [mediaTotal, setMediaTotal] = useState(0);
+  const [mediaTotalPages, setMediaTotalPages] = useState(1);
   const mediaInputRef = useRef<HTMLInputElement>(null);
 
   // Settings & Password
@@ -180,26 +195,49 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           q: albumSearch,
           category: albumCategory,
           featured: albumFeaturedOnly,
+          page: albumPage,
+          limit: 25,
         }),
-        adminApi.listPeople(),
+        adminApi.listPeople({ q: personSearch, page: peoplePage, limit: 30 }),
         adminApi.listCategories(),
-        adminApi.listTags(),
-        adminApi.listMedia(),
+        adminApi.listTags({ q: tagSearch, page: tagsPage, limit: 60 }),
+        adminApi.listMedia({ q: mediaSearch, page: mediaPage, limit: 40 }),
       ]);
       setOverview(ov);
       setSettingsForm(ov.settings);
       setIndexNow(ov.indexNow);
       setAlbums(albRes.albums);
+      setAlbumTotal(albRes.total);
+      setAlbumTotalPages(albRes.totalPages);
       setPeople(pplRes.people);
+      setPeopleTotal(pplRes.total);
+      setPeopleTotalPages(pplRes.totalPages);
       setCategories(catRes.categories);
       setTags(tagRes.tags);
+      setTagsTotal(tagRes.total);
+      setTagsTotalPages(tagRes.totalPages);
       setMedia(medRes.items);
+      setMediaTotal(medRes.total);
+      setMediaTotalPages(medRes.totalPages);
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر تحميل بيانات لوحة الإدارة');
     } finally {
       setLoading(false);
     }
-  }, [user, albumSearch, albumCategory, albumFeaturedOnly, onNotify]);
+  }, [
+    user,
+    albumSearch,
+    albumCategory,
+    albumFeaturedOnly,
+    albumPage,
+    personSearch,
+    peoplePage,
+    tagSearch,
+    tagsPage,
+    mediaSearch,
+    mediaPage,
+    onNotify,
+  ]);
 
   useEffect(() => {
     if (!user) return;
@@ -589,7 +627,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       id: 'albums',
       label: 'الألبومات',
       icon: <Images size={17} weight="duotone" />,
-      count: overview?.totals.totalAlbums,
+      count: overview?.totals.totalAlbums ?? albumTotal,
     },
     {
       id: 'import',
@@ -600,7 +638,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       id: 'people',
       label: 'الشخصيات والموديلز',
       icon: <Users size={17} weight="duotone" />,
-      count: people.length,
+      count: overview?.totals.totalPeople ?? peopleTotal,
     },
     {
       id: 'categories',
@@ -612,28 +650,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       id: 'tags',
       label: 'الوسوم',
       icon: <Hash size={17} weight="duotone" />,
-      count: tags.length,
+      count: overview?.totals.totalTags ?? tagsTotal,
     },
     {
       id: 'media',
       label: 'مكتبة الصور',
       icon: <ImageIcon size={17} weight="duotone" />,
-      count: media.length,
+      count: mediaTotal || overview?.storage.uploadFilesCount,
     },
     { id: 'settings', label: 'الإعدادات والأمان', icon: <GearSix size={17} weight="duotone" /> },
   ];
-
-  const filteredPeople = personSearch.trim()
-    ? people.filter(
-        (p) =>
-          p.name.toLowerCase().includes(personSearch.trim().toLowerCase()) ||
-          p.bio.toLowerCase().includes(personSearch.trim().toLowerCase())
-      )
-    : people;
-
-  const filteredTags = tagSearch.trim()
-    ? tags.filter((t) => t.tag.includes(tagSearch.trim()))
-    : tags;
 
   const maxCatViews = Math.max(1, ...(overview?.categories.map((c) => c.totalViews) || [1]));
 
@@ -944,48 +970,57 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               }}
             >
               <MagnifyingGlass size={17} style={{ color: 'var(--text-muted)' }} />
-              <input
-                type="search"
-                value={albumSearch}
-                onChange={(e) => setAlbumSearch(e.target.value)}
-                placeholder="بحث في الألبومات بالعنوان أو الشخصية أو الوسم..."
-                className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
-              />
-            </div>
+                <input
+                  type="search"
+                  value={albumSearch}
+                  onChange={(e) => {
+                    setAlbumSearch(e.target.value);
+                    setAlbumPage(1);
+                  }}
+                  placeholder="بحث في الألبومات بالعنوان أو الشخصية أو الوسم..."
+                  className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
+                />
+              </div>
 
-            <select
-              value={albumCategory}
-              onChange={(e) => setAlbumCategory(e.target.value)}
-              className="h-10 rounded-xl border px-3 text-sm outline-none"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              <option value="all">كل التصنيفات</option>
-              {categories.map((c) => (
-                <option key={c.id} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+              <select
+                value={albumCategory}
+                onChange={(e) => {
+                  setAlbumCategory(e.target.value);
+                  setAlbumPage(1);
+                }}
+                className="h-10 rounded-xl border px-3 text-sm outline-none"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <option value="all">كل التصنيفات</option>
+                {categories.map((c) => (
+                  <option key={c.id} value={c.name}>
+                    {c.name}
+                  </option>
+                ))}
+              </select>
 
-            <label
-              className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-xs font-bold"
-              style={{
-                backgroundColor: albumFeaturedOnly ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                borderColor: albumFeaturedOnly ? 'var(--accent)' : 'var(--border-subtle)',
-                color: albumFeaturedOnly ? 'var(--accent-text)' : 'var(--text-secondary)',
-              }}
-            >
-              <input
-                type="checkbox"
-                checked={albumFeaturedOnly}
-                onChange={(e) => setAlbumFeaturedOnly(e.target.checked)}
-                className="accent-[var(--accent)]"
-              />
-              <span>المميزة فقط</span>
-            </label>
+              <label
+                className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl border px-3.5 text-xs font-bold"
+                style={{
+                  backgroundColor: albumFeaturedOnly ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: albumFeaturedOnly ? 'var(--accent)' : 'var(--border-subtle)',
+                  color: albumFeaturedOnly ? 'var(--accent-text)' : 'var(--text-secondary)',
+                }}
+              >
+                <input
+                  type="checkbox"
+                  checked={albumFeaturedOnly}
+                  onChange={(e) => {
+                    setAlbumFeaturedOnly(e.target.checked);
+                    setAlbumPage(1);
+                  }}
+                  className="accent-[var(--accent)]"
+                />
+                <span>المميزة فقط</span>
+              </label>
           </div>
 
           {albums.length === 0 ? (
@@ -1088,7 +1123,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         </span>
                       </td>
                       <td className="tabular-nums-ar px-3 py-3 font-semibold">
-                        {album.photos.length}
+                        {album.photoCount ?? album.photos.length}
                       </td>
                       <td className="tabular-nums-ar px-3 py-3 font-semibold">
                         {formatCompactNumber(album.views)}
@@ -1121,7 +1156,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </button>
                           <button
                             type="button"
-                            onClick={() => setEditingAlbum(album)}
+                            onClick={async () => {
+                              try {
+                                const { album: fullAlbum } = await adminApi.getAlbum(album.id);
+                                setEditingAlbum(fullAlbum);
+                              } catch {
+                                setEditingAlbum(album);
+                              }
+                            }}
                             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
                             style={{ borderColor: 'var(--border-subtle)' }}
                             title="تعديل الألبوم والصور"
@@ -1144,6 +1186,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   ))}
                 </tbody>
               </table>
+            </div>
+          )}
+
+          {albumTotalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs font-bold">
+              <span className="tabular-nums-ar" style={{ color: 'var(--text-muted)' }}>
+                صفحة {albumPage} من {albumTotalPages} (إجمالي {albumTotal} ألبوم)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={albumPage <= 1 || loading}
+                  onClick={() => setAlbumPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <CaretRight size={14} weight="bold" />
+                  <span>السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={albumPage >= albumTotalPages || loading}
+                  onClick={() => setAlbumPage((p) => Math.min(albumTotalPages, p + 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span>التالي</span>
+                  <CaretLeft size={14} weight="bold" />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1185,7 +1257,6 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </button>
           </form>
 
-          {people.length > 0 && (
             <div
               className="flex max-w-md items-center rounded-xl border px-3"
               style={{
@@ -1197,14 +1268,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <input
                 type="search"
                 value={personSearch}
-                onChange={(e) => setPersonSearch(e.target.value)}
+                onChange={(e) => {
+                  setPersonSearch(e.target.value);
+                  setPeoplePage(1);
+                }}
                 placeholder="ابحث في الشخصيات..."
                 className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
               />
             </div>
-          )}
 
-          {filteredPeople.length === 0 ? (
+          {people.length === 0 ? (
             <div
               className="rounded-2xl border p-12 text-center text-sm"
               style={{
@@ -1217,7 +1290,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {filteredPeople.map((person) => (
+              {people.map((person) => (
                 <div
                   key={person.id}
                   className="flex items-start justify-between gap-3 rounded-2xl border p-4"
@@ -1333,6 +1406,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   )}
                 </div>
               ))}
+            </div>
+          )}
+
+          {peopleTotalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs font-bold">
+              <span className="tabular-nums-ar" style={{ color: 'var(--text-muted)' }}>
+                صفحة {peoplePage} من {peopleTotalPages} (إجمالي {peopleTotal})
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={peoplePage <= 1 || loading}
+                  onClick={() => setPeoplePage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <CaretRight size={14} weight="bold" />
+                  <span>السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={peoplePage >= peopleTotalPages || loading}
+                  onClick={() => setPeoplePage((p) => Math.min(peopleTotalPages, p + 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span>التالي</span>
+                  <CaretLeft size={14} weight="bold" />
+                </button>
+              </div>
             </div>
           )}
         </div>
@@ -1451,13 +1554,16 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             <input
               type="search"
               value={tagSearch}
-              onChange={(e) => setTagSearch(e.target.value)}
+              onChange={(e) => {
+                setTagSearch(e.target.value);
+                setTagsPage(1);
+              }}
               placeholder="ابحث في الوسوم..."
               className="h-10 w-full bg-transparent px-2.5 text-sm outline-none"
             />
           </div>
 
-          {filteredTags.length === 0 ? (
+          {tags.length === 0 ? (
             <div
               className="rounded-2xl border p-10 text-center text-sm"
               style={{
@@ -1470,7 +1576,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4">
-              {filteredTags.map((t) => (
+              {tags.map((t) => (
                 <div
                   key={t.tag}
                   className="flex items-center justify-between gap-2 rounded-xl border p-3"
@@ -1539,6 +1645,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               ))}
             </div>
           )}
+
+          {tagsTotalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs font-bold">
+              <span className="tabular-nums-ar" style={{ color: 'var(--text-muted)' }}>
+                صفحة {tagsPage} من {tagsTotalPages} (إجمالي {tagsTotal} وسم)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={tagsPage <= 1 || loading}
+                  onClick={() => setTagsPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <CaretRight size={14} weight="bold" />
+                  <span>السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={tagsPage >= tagsTotalPages || loading}
+                  onClick={() => setTagsPage((p) => Math.min(tagsTotalPages, p + 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span>التالي</span>
+                  <CaretLeft size={14} weight="bold" />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -1546,9 +1682,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       {activeTab === 'media' && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
-              جميع الملفات المرفوعة في مجلد المرفوعات ({media.length})
-            </p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="text-sm font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                جميع الملفات المرفوعة ({mediaTotal})
+              </p>
+              <div
+                className="flex items-center rounded-xl border px-3"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <MagnifyingGlass size={15} style={{ color: 'var(--text-muted)' }} />
+                <input
+                  type="search"
+                  value={mediaSearch}
+                  onChange={(e) => {
+                    setMediaSearch(e.target.value);
+                    setMediaPage(1);
+                  }}
+                  placeholder="بحث باسم الملف..."
+                  className="h-9 w-44 bg-transparent px-2 text-xs outline-none"
+                />
+              </div>
+            </div>
 
             <div>
               <button
@@ -1641,6 +1798,36 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   </div>
                 </div>
               ))}
+            </div>
+          )}
+
+          {mediaTotalPages > 1 && (
+            <div className="flex items-center justify-between pt-2 text-xs font-bold">
+              <span className="tabular-nums-ar" style={{ color: 'var(--text-muted)' }}>
+                صفحة {mediaPage} من {mediaTotalPages} (إجمالي {mediaTotal} ملف)
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={mediaPage <= 1 || loading}
+                  onClick={() => setMediaPage((p) => Math.max(1, p - 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <CaretRight size={14} weight="bold" />
+                  <span>السابق</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={mediaPage >= mediaTotalPages || loading}
+                  onClick={() => setMediaPage((p) => Math.min(mediaTotalPages, p + 1))}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-3 disabled:opacity-40"
+                  style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                >
+                  <span>التالي</span>
+                  <CaretLeft size={14} weight="bold" />
+                </button>
+              </div>
             </div>
           )}
         </div>

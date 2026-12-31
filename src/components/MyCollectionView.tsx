@@ -539,7 +539,7 @@ export const MyCollectionView: React.FC<MyCollectionViewProps> = ({
                   <div className="text-white">
                     <p className="truncate text-xs font-extrabold">{album.title}</p>
                     <p className="tabular-nums-ar text-[10px] text-white/75">
-                      صورة {photoIndex + 1} من {album.photos.length}
+                      صورة {photoIndex + 1} من {album.photoCount ?? album.photos.length}
                     </p>
                   </div>
                 </div>
@@ -583,7 +583,7 @@ export const MyCollectionView: React.FC<MyCollectionViewProps> = ({
                     className="tabular-nums-ar text-[11px] font-bold"
                     style={{ color: 'var(--accent-text)' }}
                   >
-                    صورة {progress.lastPhotoIndex + 1} من {album.photos.length} ({progress.percent}%)
+                    صورة {progress.lastPhotoIndex + 1} من {album.photoCount ?? album.photos.length} ({progress.percent}%)
                   </p>
                   <h3 className="font-display line-clamp-1 text-base font-extrabold">
                     {album.title}

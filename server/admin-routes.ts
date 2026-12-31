@@ -29,10 +29,11 @@ import {
   deletePhotoFromAlbum,
   deleteTag,
   getAdminOverview,
-  getPopularTags,
-  listAlbums,
+  getAlbumById,
+  listAlbumsPaginated,
   listCategories,
-  listPeople,
+  listPeoplePaginated,
+  listTagsPaginated,
   renameCategory,
   renameTag,
   updateAlbum,
@@ -155,22 +156,64 @@ adminRouter.use(requireAdmin);
 // ===== Image Article Importer (fngml.com) =====
 adminRouter.use('/import', importerRouter);
 
+// Cached uploads directory listing (avoids blocking event loop with 100k+ files on disk)
+let cachedUploadNames: { names: string[]; at: number } | null = null;
+let cachedStorageStats: { uploadFilesCount: number; uploadBytes: number; at: number } | null = null;
+
+function invalidateMediaCache(): void {
+  cachedUploadNames = null;
+  cachedStorageStats = null;
+}
+
+function getUploadFileNames(): string[] {
+  const now = Date.now();
+  if (cachedUploadNames && now - cachedUploadNames.at < 15_000) {
+    return cachedUploadNames.names;
+  }
+  if (!fs.existsSync(UPLOADS_DIR)) {
+    cachedUploadNames = { names: [], at: now };
+    return [];
+  }
+  // Newest-first by filename timestamp (img-<ts>-...) without stat'ing 100k files!
+  const names = fs
+    .readdirSync(UPLOADS_DIR)
+    .filter((n) => !n.startsWith('.'))
+    .sort((a, b) => b.localeCompare(a));
+  cachedUploadNames = { names, at: now };
+  return names;
+}
+
+function getCachedStorageStats(): { uploadFilesCount: number; uploadBytes: number } {
+  const now = Date.now();
+  if (cachedStorageStats && now - cachedStorageStats.at < 60_000) {
+    return {
+      uploadFilesCount: cachedStorageStats.uploadFilesCount,
+      uploadBytes: cachedStorageStats.uploadBytes,
+    };
+  }
+  const names = getUploadFileNames();
+  let uploadBytes = 0;
+  // Cap synchronous stat pass at 15,000 files to guarantee snappy overview latency
+  const sampleLimit = Math.min(names.length, 15_000);
+  for (let i = 0; i < sampleLimit; i++) {
+    try {
+      const stat = fs.statSync(path.join(UPLOADS_DIR, names[i]));
+      if (stat.isFile()) uploadBytes += stat.size;
+    } catch {
+      // ignore missing file during concurrent delete
+    }
+  }
+  if (names.length > sampleLimit && sampleLimit > 0) {
+    uploadBytes = Math.round((uploadBytes / sampleLimit) * names.length);
+  }
+  cachedStorageStats = { uploadFilesCount: names.length, uploadBytes, at: now };
+  return { uploadFilesCount: names.length, uploadBytes };
+}
+
 // ===== 1. Overview & Diagnostics =====
 adminRouter.get('/overview', (_req, res) => {
   const overview = getAdminOverview();
-
-  let uploadBytes = 0;
-  let uploadFilesCount = 0;
-  if (fs.existsSync(UPLOADS_DIR)) {
-    for (const file of fs.readdirSync(UPLOADS_DIR)) {
-      const stat = fs.statSync(path.join(UPLOADS_DIR, file));
-      if (stat.isFile()) {
-        uploadBytes += stat.size;
-        uploadFilesCount += 1;
-      }
-    }
-  }
-
+  const { uploadFilesCount, uploadBytes } = getCachedStorageStats();
   const dbSizeBytes = fs.existsSync(DB_PATH) ? fs.statSync(DB_PATH).size : 0;
 
   res.json({
@@ -186,7 +229,7 @@ adminRouter.get('/overview', (_req, res) => {
   });
 });
 
-// ===== 2. Albums Management (Admin-Only Upload & CRUD) =====
+// ===== 2. Albums Management (Paginated Admin-Only Upload & CRUD) =====
 adminRouter.get('/albums', (req, res) => {
   const q = typeof req.query.q === 'string' ? req.query.q : undefined;
   const category =
@@ -195,13 +238,31 @@ adminRouter.get('/albums', (req, res) => {
       : undefined;
   const person = typeof req.query.person === 'string' ? req.query.person : undefined;
   const sort = typeof req.query.sort === 'string' ? (req.query.sort as SortMode) : 'newest';
-  const featuredOnly = req.query.featured === 'true';
+  const featured = req.query.featured === 'true';
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 25;
 
-  let albums = listAlbums({ q, category, person, sort });
-  if (featuredOnly) {
-    albums = albums.filter((a) => a.featured);
+  const result = listAlbumsPaginated({
+    q,
+    category,
+    person,
+    sort,
+    featured,
+    page,
+    limit,
+    includeScheduled: true,
+    mode: 'summary',
+  });
+  res.json(result);
+});
+
+adminRouter.get('/albums/:id', (req, res) => {
+  const album = getAlbumById(String(req.params.id));
+  if (!album) {
+    res.status(404).json({ error: 'الألبوم غير موجود.' });
+    return;
   }
-  res.json({ albums, total: albums.length });
+  res.json({ album });
 });
 
 adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res) => {
@@ -248,6 +309,7 @@ adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res
     photos,
   });
 
+  invalidateMediaCache();
   logAdminAction(req.adminUser!.username, 'إنشاء ألبوم', album.title, `${photos.length} صور`);
   void submitIndexNowUrls(['/', `/album/${encodeURIComponent(album.slug)}`]);
   res.status(201).json({ album });
@@ -315,6 +377,7 @@ adminRouter.post('/albums/:id/photos', upload.array('photos', 50), (req: AuthedR
     return;
   }
 
+  invalidateMediaCache();
   logAdminAction(req.adminUser!.username, 'إضافة صور لألبوم', updated.title, `${files.length} صور`);
   res.status(201).json({ album: updated });
 });
@@ -332,6 +395,7 @@ adminRouter.delete('/albums/:id/photos/:photoId', (req: AuthedRequest, res) => {
 
     if (deletedSrc && deletedSrc.startsWith('/uploads/')) {
       fs.rmSync(path.join(UPLOADS_DIR, path.basename(deletedSrc)), { force: true });
+      invalidateMediaCache();
     }
 
     logAdminAction(req.adminUser!.username, 'حذف صورة من ألبوم', album.title);
@@ -355,14 +419,18 @@ adminRouter.delete('/albums/:id', (req: AuthedRequest, res) => {
   for (const relPath of uploadPaths) {
     fs.rmSync(path.join(UPLOADS_DIR, path.basename(relPath)), { force: true });
   }
+  invalidateMediaCache();
 
   logAdminAction(req.adminUser!.username, 'حذف ألبوم', existing?.title || String(req.params.id));
   res.json({ ok: true, id: req.params.id });
 });
 
-// ===== 3. People / Models / Actors Management =====
-adminRouter.get('/people', (_req, res) => {
-  res.json({ people: listPeople() });
+// ===== 3. People / Models / Actors Management (Paginated) =====
+adminRouter.get('/people', (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 30;
+  res.json(listPeoplePaginated({ q, page, limit }));
 });
 
 adminRouter.post('/people', (req: AuthedRequest, res) => {
@@ -376,7 +444,7 @@ adminRouter.post('/people', (req: AuthedRequest, res) => {
   try {
     const person = createPerson(name, bio, avatar);
     logAdminAction(req.adminUser!.username, 'إضافة شخصية/موديل', name);
-    res.status(201).json({ person, people: listPeople() });
+    res.status(201).json({ person, ...listPeoplePaginated({ page: 1, limit: 30 }) });
   } catch {
     res.status(409).json({ error: 'هذا الاسم مسجل بالفعل.' });
   }
@@ -393,7 +461,7 @@ adminRouter.put('/people/:id', (req: AuthedRequest, res) => {
       return;
     }
     logAdminAction(req.adminUser!.username, 'تعديل شخصية/موديل', updated.name);
-    res.json({ person: updated, people: listPeople() });
+    res.json({ person: updated, ...listPeoplePaginated({ page: 1, limit: 30 }) });
   } catch {
     res.status(409).json({ error: 'يوجد سجل آخر بهذا الاسم.' });
   }
@@ -409,7 +477,7 @@ adminRouter.delete('/people/:id', (req: AuthedRequest, res) => {
     return;
   }
   logAdminAction(req.adminUser!.username, 'حذف شخصية/موديل', existing?.name || `#${req.params.id}`);
-  res.json({ ok: true, people: listPeople() });
+  res.json({ ok: true, ...listPeoplePaginated({ page: 1, limit: 30 }) });
 });
 
 // ===== 4. Categories Management =====
@@ -461,9 +529,12 @@ adminRouter.delete('/categories/:id', (req: AuthedRequest, res) => {
   res.json({ ok: true, categories: listCategories() });
 });
 
-// ===== 5. Tags Management =====
-adminRouter.get('/tags', (_req, res) => {
-  res.json({ tags: getPopularTags() });
+// ===== 5. Tags Management (Paginated) =====
+adminRouter.get('/tags', (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : undefined;
+  const page = Number(req.query.page) || 1;
+  const limit = Number(req.query.limit) || 60;
+  res.json(listTagsPaginated({ q, page, limit }));
 });
 
 adminRouter.put('/tags/:tag', (req: AuthedRequest, res) => {
@@ -475,28 +546,46 @@ adminRouter.put('/tags/:tag', (req: AuthedRequest, res) => {
   }
   const affected = renameTag(oldTag, newTag);
   logAdminAction(req.adminUser!.username, 'إعادة تسمية وسم', `${oldTag} ← ${newTag}`);
-  res.json({ ok: true, affected, tags: getPopularTags() });
+  res.json({ ok: true, affected, ...listTagsPaginated({ page: 1, limit: 60 }) });
 });
 
 adminRouter.delete('/tags/:tag', (req: AuthedRequest, res) => {
   const tag = decodeURIComponent(String(req.params.tag));
   const removed = deleteTag(tag);
   logAdminAction(req.adminUser!.username, 'حذف وسم', `#${tag}`);
-  res.json({ ok: true, removed, tags: getPopularTags() });
+  res.json({ ok: true, removed, ...listTagsPaginated({ page: 1, limit: 60 }) });
 });
 
-// ===== 6. Media Library =====
-adminRouter.get('/media', (_req, res) => {
-  const usedSrcs = new Set<string>([
-    ...(db.prepare('SELECT DISTINCT src FROM photos').all() as unknown as { src: string }[]).map(
-      (r) => r.src
-    ),
-    ...(
-      db.prepare('SELECT DISTINCT cover_image FROM albums').all() as unknown as {
-        cover_image: string;
-      }[]
-    ).map((r) => r.cover_image),
-  ]);
+// ===== 6. Media Library (Paginated & Indexed) =====
+adminRouter.get('/media', (req, res) => {
+  const page = Math.max(1, Number(req.query.page) || 1);
+  const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 40));
+  const q = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
+
+  let names = getUploadFileNames();
+  if (q) {
+    names = names.filter((n) => n.toLowerCase().includes(q));
+  }
+
+  const total = names.length;
+  const totalPages = Math.max(1, Math.ceil(total / limit));
+  const offset = (page - 1) * limit;
+  const pageNames = names.slice(offset, offset + limit);
+
+  // Check inUse ONLY for the 40 items on this page using indexed lookups!
+  const pageUrls = pageNames.map((n) => `/uploads/${n}`);
+  const usedSet = new Set<string>();
+  if (pageUrls.length > 0) {
+    const ph = pageUrls.map(() => '?').join(',');
+    const usedPhotos = db
+      .prepare(`SELECT DISTINCT src FROM photos WHERE src IN (${ph})`)
+      .all(...pageUrls) as unknown as { src: string }[];
+    const usedCovers = db
+      .prepare(`SELECT DISTINCT cover_image FROM albums WHERE cover_image IN (${ph})`)
+      .all(...pageUrls) as unknown as { cover_image: string }[];
+    for (const r of usedPhotos) usedSet.add(r.src);
+    for (const r of usedCovers) usedSet.add(r.cover_image);
+  }
 
   const items: {
     name: string;
@@ -507,9 +596,9 @@ adminRouter.get('/media', (_req, res) => {
     modifiedAt: string;
   }[] = [];
 
-  if (fs.existsSync(UPLOADS_DIR)) {
-    for (const name of fs.readdirSync(UPLOADS_DIR)) {
-      const full = path.join(UPLOADS_DIR, name);
+  for (const name of pageNames) {
+    const full = path.join(UPLOADS_DIR, name);
+    try {
       const stat = fs.statSync(full);
       if (stat.isFile()) {
         const url = `/uploads/${name}`;
@@ -518,15 +607,23 @@ adminRouter.get('/media', (_req, res) => {
           url,
           sizeBytes: stat.size,
           source: 'upload',
-          inUse: usedSrcs.has(url),
+          inUse: usedSet.has(url),
           modifiedAt: stat.mtime.toISOString(),
         });
       }
+    } catch {
+      // skip concurrently removed files
     }
   }
 
-  items.sort((a, b) => b.modifiedAt.localeCompare(a.modifiedAt));
-  res.json({ items });
+  res.json({
+    items,
+    total,
+    page,
+    limit,
+    totalPages,
+    hasMore: offset + pageNames.length < total,
+  });
 });
 
 adminRouter.post('/media/upload', upload.array('photos', 30), (req: AuthedRequest, res) => {
@@ -535,6 +632,7 @@ adminRouter.post('/media/upload', upload.array('photos', 30), (req: AuthedReques
     res.status(400).json({ error: 'يرجى اختيار صور للرفع.' });
     return;
   }
+  invalidateMediaCache();
   const uploaded = files.map((f) => ({
     name: f.filename,
     url: `/uploads/${f.filename}`,
@@ -552,6 +650,7 @@ adminRouter.delete('/media/:filename', (req: AuthedRequest, res) => {
     return;
   }
   fs.rmSync(fullPath, { force: true });
+  invalidateMediaCache();
   logAdminAction(req.adminUser!.username, 'حذف ملف من المكتبة', safeName);
   res.json({ ok: true });
 });
