@@ -1,14 +1,17 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowsClockwise,
+  Broom,
   CalendarBlank,
   Check,
   CheckCircle,
   CloudArrowDown,
   Code,
   Eye,
+  GlobeHemisphereEast,
   Images,
   LinkSimple,
+  ListBullets,
   ListChecks,
   MagnifyingGlass,
   Plus,
@@ -21,6 +24,7 @@ import {
 import {
   adminApi,
   CategorySummary,
+  DiscoveredArchiveLink,
   ImportDuplicateReason,
   ImportDuplicateReport,
   ImportedArticleImage,
@@ -148,6 +152,14 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
 
   // Batch mode state
   const [batchText, setBatchText] = useState('');
+  const [batchPeopleText, setBatchPeopleText] = useState('');
+  const [batchTagsText, setBatchTagsText] = useState('');
+  const [archiveUrl, setArchiveUrl] = useState('');
+  const [archiveMaxPages, setArchiveMaxPages] = useState(1);
+  const [discoveringLinks, setDiscoveringLinks] = useState(false);
+  const [discoveredLinks, setDiscoveredLinks] = useState<DiscoveredArchiveLink[]>([]);
+  const [discoveredSelected, setDiscoveredSelected] = useState<Set<string>>(new Set());
+  const [discoveredNextPage, setDiscoveredNextPage] = useState<string | undefined>(undefined);
   const [checkingBatch, setCheckingBatch] = useState(false);
   const [batchChecks, setBatchChecks] = useState<
     { url: string; duplicate: ImportDuplicateReport }[]
@@ -164,7 +176,7 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     try {
       const [srcRes, jobsRes] = await Promise.all([
         adminApi.importer.sources(),
-        adminApi.importer.listJobs(50),
+        adminApi.importer.listJobs(100),
       ]);
       if (srcRes.sources.length > 0) {
         setSources(srcRes.sources);
@@ -197,7 +209,7 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     if (!hasActiveJobs) return;
     const timer = window.setInterval(async () => {
       try {
-        const res = await adminApi.importer.listJobs(50);
+        const res = await adminApi.importer.listJobs(100);
         setJobs(res.jobs);
 
         let newlyCompleted = false;
@@ -389,18 +401,98 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     }
   };
 
-  const parsedBatchUrls = useMemo(
-    () =>
-      Array.from(
-        new Set(
-          batchText
-            .split(/\r?\n/)
-            .map((l) => l.trim())
-            .filter((l) => /^https?:\/\//i.test(l))
-        )
-      ),
-    [batchText]
-  );
+  const parsedBatchUrls = useMemo(() => {
+    const matches = batchText.match(/https?:\/\/[^\s"'<>،,)\]]+/gi) || [];
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of matches) {
+      const cleaned = raw.replace(/[.;:]+$/, '').trim();
+      if (!cleaned) continue;
+      const key = cleaned.replace(/\/+$/, '').toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(cleaned);
+    }
+    return out;
+  }, [batchText]);
+
+  const handleDiscoverArchiveLinks = async (targetUrl?: string) => {
+    const urlToScan = (targetUrl ?? archiveUrl).trim();
+    if (!urlToScan || !/^https?:\/\//i.test(urlToScan)) {
+      onNotify('أدخل رابط صفحة تصنيف أو أرشيف من fngml.com أولاً');
+      return;
+    }
+    setDiscoveringLinks(true);
+    try {
+      const res = await adminApi.importer.discoverLinks({
+        source: selectedSource,
+        url: urlToScan,
+        maxPages: targetUrl ? 1 : archiveMaxPages,
+      });
+      setDiscoveredLinks((prev) => {
+        if (!targetUrl) return res.links;
+        const existing = new Set(prev.map((l) => l.url.toLowerCase()));
+        return [...prev, ...res.links.filter((l) => !existing.has(l.url.toLowerCase()))];
+      });
+      setDiscoveredSelected((prev) => {
+        const next = targetUrl ? new Set(prev) : new Set<string>();
+        for (const item of res.links) {
+          if (!item.duplicate.isDuplicate) next.add(item.url);
+        }
+        return next;
+      });
+      setDiscoveredNextPage(res.nextPageUrl);
+      const newCount = res.links.filter((l) => !l.duplicate.isDuplicate).length;
+      onNotify(
+        res.links.length > 0
+          ? `تم استخراج ${res.links.length} رابط (${newCount} جديد) من ${res.pagesScanned} صفحة`
+          : 'لم يُعثر على روابط مقالات في هذه الصفحة'
+      );
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر استخراج الروابط من الصفحة');
+    } finally {
+      setDiscoveringLinks(false);
+    }
+  };
+
+  const handleAppendSelectedDiscovered = () => {
+    const chosen = discoveredLinks
+      .filter((l) => discoveredSelected.has(l.url))
+      .map((l) => l.url);
+    if (chosen.length === 0) {
+      onNotify('حدد رابطاً واحداً على الأقل لإضافته للقائمة');
+      return;
+    }
+    const merged = Array.from(new Set([...parsedBatchUrls, ...chosen]));
+    setBatchText(merged.join('\n'));
+    setBatchChecks([]);
+    onNotify(`تمت إضافة ${chosen.length} رابط إلى قائمة الاستيراد المتعدد`);
+  };
+
+  const handleRemoveDuplicateUrlsFromBatch = () => {
+    if (batchChecks.length === 0) return;
+    const dupSet = new Set(
+      batchChecks.filter((c) => c.duplicate.isDuplicate).map((c) => c.url)
+    );
+    const remaining = parsedBatchUrls.filter((u) => !dupSet.has(u));
+    setBatchText(remaining.join('\n'));
+    setBatchChecks((prev) => prev.filter((c) => !c.duplicate.isDuplicate));
+    onNotify(`تمت إزالة ${dupSet.size} رابط مكرر من القائمة`);
+  };
+
+  const toggleBatchSharedPerson = (name: string) => {
+    const list = batchPeopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (list.some((x) => normalizeArabicText(x) === normalizeArabicText(name))) {
+      setBatchPeopleText(
+        list.filter((x) => normalizeArabicText(x) !== normalizeArabicText(name)).join('، ')
+      );
+    } else {
+      setBatchPeopleText([...list, name].join('، '));
+    }
+  };
 
   const handleCheckBatchDuplicates = async () => {
     if (parsedBatchUrls.length === 0) {
@@ -428,6 +520,15 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       onNotify('أدخل روابط صالحة أولاً');
       return;
     }
+    const batchPeople = batchPeopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const batchTags = batchTagsText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+
     setSubmittingBatch(true);
     try {
       const res = await adminApi.importer.startBatchJobs({
@@ -438,6 +539,8 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
         mapCategoryToPeople,
         useOriginalDate,
         featured,
+        people: batchPeople.length > 0 ? batchPeople : undefined,
+        tags: batchTags.length > 0 ? batchTags : undefined,
       });
       if (res.queued.length > 0) {
         setJobs((prev) => [...res.queued, ...prev]);
@@ -461,6 +564,26 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     }
   };
 
+  const handleRetryJob = async (id: string) => {
+    try {
+      const res = await adminApi.importer.retryJob(id);
+      setJobs((prev) => prev.map((j) => (j.id === id ? res.job : j)));
+      onNotify('تمت إعادة جدولة المهمة في قائمة الاستيراد');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر إعادة المحاولة');
+    }
+  };
+
+  const handleClearFinishedJobs = async () => {
+    try {
+      const res = await adminApi.importer.clearFinishedJobs();
+      setJobs((prev) => prev.filter((j) => j.status === 'queued' || j.status === 'running'));
+      onNotify(`تم مسح ${res.removed} سجل منتهٍ`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر مسح السجلات');
+    }
+  };
+
   const handleDeleteJob = async (id: string) => {
     try {
       await adminApi.importer.deleteJob(id);
@@ -469,6 +592,20 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       onNotify(err instanceof Error ? err.message : 'تعذّر حذف السجل');
     }
   };
+
+  const queueStats = useMemo(() => {
+    let running = 0;
+    let queued = 0;
+    let completed = 0;
+    let failed = 0;
+    for (const j of jobs) {
+      if (j.status === 'running') running += 1;
+      else if (j.status === 'queued') queued += 1;
+      else if (j.status === 'completed') completed += 1;
+      else if (j.status === 'failed') failed += 1;
+    }
+    return { running, queued, completed, failed };
+  }, [jobs]);
 
   const activeSourceObj = sources.find((s) => s.id === selectedSource) || sources[0];
   const fullResCount = editImages.filter((i) => i.isFullRes).length;
@@ -513,26 +650,28 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
             <button
               type="button"
               onClick={() => setMode('single')}
-              className="cursor-pointer rounded-full px-3.5 py-1.5 transition-colors"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 transition-colors"
               style={
                 mode === 'single'
                   ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
                   : { color: 'var(--text-secondary)' }
               }
             >
-              رابط واحد (معاينة)
+              <LinkSimple size={14} weight="bold" />
+              <span>رابط واحد (معاينة)</span>
             </button>
             <button
               type="button"
               onClick={() => setMode('batch')}
-              className="cursor-pointer rounded-full px-3.5 py-1.5 transition-colors"
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3.5 py-1.5 transition-colors"
               style={
                 mode === 'batch'
                   ? { backgroundColor: 'var(--accent)', color: '#ffffff' }
                   : { color: 'var(--text-secondary)' }
               }
             >
-              استيراد متعدد
+              <ListBullets size={14} weight="bold" />
+              <span>استيراد متعدد (روابط متعددة)</span>
             </button>
           </div>
         </div>
@@ -1364,22 +1503,251 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
 
         {/* BATCH URL MODE */}
         {mode === 'batch' && (
-          <div className="space-y-4">
+          <div className="space-y-5">
+            {/* Archive / Category Page Link Extractor */}
+            <div
+              className="space-y-3 rounded-2xl border p-4"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center gap-2">
+                <GlobeHemisphereEast
+                  size={18}
+                  weight="duotone"
+                  style={{ color: 'var(--accent-text)' }}
+                />
+                <div>
+                  <h3 className="text-xs font-extrabold sm:text-sm">
+                    استخراج تلقائي للروابط من صفحة تصنيف أو أرشيف ({selectedSource})
+                  </h3>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    الصق رابط صفحة تصنيف مثل{' '}
+                    <code dir="ltr">https://fngml.com/angie-khoury/</code> لجلب جميع روابط المقالات منها تلقائياً
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  dir="ltr"
+                  value={archiveUrl}
+                  onChange={(e) => setArchiveUrl(e.target.value)}
+                  placeholder="https://fngml.com/angie-khoury/"
+                  className="h-9 min-w-[220px] flex-1 rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+                <select
+                  value={archiveMaxPages}
+                  onChange={(e) => setArchiveMaxPages(Number(e.target.value))}
+                  aria-label="عدد الصفحات"
+                  className="h-9 rounded-xl border px-2.5 text-xs font-bold outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <option value={1}>صفحة واحدة</option>
+                  <option value={2}>صفحتان</option>
+                  <option value={3}>3 صفحات</option>
+                  <option value={5}>5 صفحات</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => void handleDiscoverArchiveLinks()}
+                  disabled={discoveringLinks}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-50"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  <MagnifyingGlass size={14} weight="bold" />
+                  <span>{discoveringLinks ? 'جاري الجلب...' : 'جلب روابط المقالات'}</span>
+                </button>
+              </div>
+
+              {discoveredLinks.length > 0 && (
+                <div className="space-y-2.5 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <span className="font-bold">
+                      تم العثور على {discoveredLinks.length} مقال (المحدد: {discoveredSelected.size})
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiscoveredSelected(new Set(discoveredLinks.map((l) => l.url)))
+                        }
+                        className="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        تحديد الكل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setDiscoveredSelected(
+                            new Set(
+                              discoveredLinks
+                                .filter((l) => !l.duplicate.isDuplicate)
+                                .map((l) => l.url)
+                            )
+                          )
+                        }
+                        className="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        الجديدة فقط
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDiscoveredSelected(new Set())}
+                        className="cursor-pointer rounded-lg border px-2 py-1 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        إلغاء الكل
+                      </button>
+                      {discoveredNextPage && (
+                        <button
+                          type="button"
+                          disabled={discoveringLinks}
+                          onClick={() => void handleDiscoverArchiveLinks(discoveredNextPage)}
+                          className="cursor-pointer rounded-lg border px-2.5 py-1 text-[11px] font-bold"
+                          style={{
+                            backgroundColor: 'var(--accent-soft)',
+                            borderColor: 'var(--accent)',
+                            color: 'var(--accent-text)',
+                          }}
+                        >
+                          + جلب الصفحة التالية
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="max-h-56 space-y-1.5 overflow-y-auto">
+                    {discoveredLinks.map((item) => {
+                      const checked = discoveredSelected.has(item.url);
+                      return (
+                        <label
+                          key={item.url}
+                          className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: checked ? 'var(--accent)' : 'var(--border-subtle)',
+                          }}
+                        >
+                          <div className="flex min-w-0 items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setDiscoveredSelected((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(item.url)) next.delete(item.url);
+                                  else next.add(item.url);
+                                  return next;
+                                });
+                              }}
+                              className="h-4 w-4 shrink-0 accent-[var(--accent)]"
+                            />
+                            <div className="min-w-0">
+                              <p className="truncate font-bold">{item.title}</p>
+                              <p
+                                dir="ltr"
+                                className="truncate font-mono text-[10px]"
+                                style={{ color: 'var(--text-muted)', textAlign: 'right' }}
+                              >
+                                {item.url}
+                              </p>
+                            </div>
+                          </div>
+                          {item.duplicate.isDuplicate ? (
+                            <span className="shrink-0 rounded-full bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-700 dark:text-amber-300">
+                              مكرر
+                            </span>
+                          ) : (
+                            <span className="shrink-0 rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-400">
+                              جديد
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDiscoveredLinks([]);
+                        setDiscoveredSelected(new Set());
+                        setDiscoveredNextPage(undefined);
+                      }}
+                      className="h-8 cursor-pointer rounded-lg border px-3 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      إغلاق القائمة
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleAppendSelectedDiscovered}
+                      disabled={discoveredSelected.size === 0}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg px-3.5 text-xs font-bold text-white disabled:opacity-50"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      <Plus size={13} weight="bold" />
+                      <span>إضافة المحدد ({discoveredSelected.size}) إلى قائمة الاستيراد</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Direct Multiple URLs Textarea */}
             <div>
-              <label htmlFor="img-imp-batch" className="mb-1.5 block text-xs font-bold">
-                روابط مقالات {selectedSource} (رابط واحد في كل سطر — حتى 50 رابطاً)
-              </label>
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+                <label htmlFor="img-imp-batch" className="text-xs font-bold">
+                  روابط مقالات {selectedSource} (رابط في كل سطر أو مفصولة بمسافة/فاصلة — حتى 200 رابط)
+                </label>
+                {parsedBatchUrls.length > 0 && (
+                  <span
+                    className="tabular-nums-ar rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    تم التعرف على {parsedBatchUrls.length} رابط فريد
+                  </span>
+                )}
+              </div>
               <textarea
                 id="img-imp-batch"
                 dir="ltr"
-                rows={5}
+                rows={6}
                 value={batchText}
                 onChange={(e) => {
                   setBatchText(e.target.value);
                   setBatchChecks([]);
                 }}
                 placeholder={
-                  'https://fngml.com/post-1/\nhttps://fngml.com/post-2/\nhttps://fngml.com/post-3/'
+                  'https://fngml.com/1103/\nhttps://fngml.com/1126/\nhttps://fngml.com/54309/'
                 }
                 className="w-full rounded-xl border p-3 font-mono text-xs outline-none focus:border-[var(--accent)]"
                 style={{
@@ -1387,6 +1755,73 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                   borderColor: 'var(--border-subtle)',
                 }}
               />
+            </div>
+
+            {/* Shared Batch People & Tags (Optional) */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label htmlFor="batch-people" className="block text-xs font-bold">
+                  شخصيات / موديلز إضافية لكل الدفعة (اختياري)
+                </label>
+                <input
+                  id="batch-people"
+                  type="text"
+                  value={batchPeopleText}
+                  onChange={(e) => setBatchPeopleText(e.target.value)}
+                  placeholder="مثال: انجي خوري، ..."
+                  className="h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+                {availablePeople.length > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {availablePeople.slice(0, 8).map((p) => {
+                      const active = batchPeopleText
+                        .split(/[,،\n]+/)
+                        .map((s) => normalizeArabicText(s))
+                        .includes(normalizeArabicText(p.name));
+                      return (
+                        <button
+                          key={p.id}
+                          type="button"
+                          onClick={() => toggleBatchSharedPerson(p.name)}
+                          className="cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-semibold"
+                          style={{
+                            backgroundColor: active
+                              ? 'var(--accent-soft)'
+                              : 'var(--bg-surface-muted)',
+                            borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                            color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {active ? '✓ ' : '+ '}
+                          {p.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label htmlFor="batch-tags" className="mb-1.5 block text-xs font-bold">
+                  وسوم إضافية لكل الدفعة (اختياري — مفصولة بفاصلة)
+                </label>
+                <input
+                  id="batch-tags"
+                  type="text"
+                  value={batchTagsText}
+                  onChange={(e) => setBatchTagsText(e.target.value)}
+                  placeholder="مثال: صور، جلسة تصوير، ..."
+                  className="h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1401,6 +1836,24 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
               </label>
 
               <div className="flex flex-wrap items-center gap-2">
+                {batchText.trim() && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setBatchText('');
+                      setBatchChecks([]);
+                    }}
+                    className="inline-flex h-10 cursor-pointer items-center gap-1 rounded-xl border px-3 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <X size={14} weight="bold" />
+                    <span>مسح</span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={handleCheckBatchDuplicates}
@@ -1438,13 +1891,28 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
             {/* Batch Duplicate Results */}
             {batchChecks.length > 0 && (
               <div
-                className="space-y-2 rounded-xl border p-3.5"
+                className="space-y-2.5 rounded-xl border p-3.5"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
                   borderColor: 'var(--border-subtle)',
                 }}
               >
-                <p className="text-xs font-extrabold">نتائج فحص التكرارات:</p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-xs font-extrabold">
+                    نتائج فحص التكرارات: جديد (
+                    {batchChecks.filter((c) => !c.duplicate.isDuplicate).length}) • مكرر (
+                    {batchChecks.filter((c) => c.duplicate.isDuplicate).length})
+                  </p>
+                  {batchChecks.some((c) => c.duplicate.isDuplicate) && (
+                    <button
+                      type="button"
+                      onClick={handleRemoveDuplicateUrlsFromBatch}
+                      className="cursor-pointer rounded-lg border border-amber-500/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-bold text-amber-700 hover:bg-amber-500/25 dark:text-amber-300"
+                    >
+                      إزالة المكرر من القائمة
+                    </button>
+                  )}
+                </div>
                 <div className="max-h-60 space-y-1.5 overflow-y-auto">
                   {batchChecks.map((item) => (
                     <div
@@ -1500,28 +1968,65 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
         }}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Images size={20} weight="duotone" style={{ color: 'var(--accent-text)' }} />
             <h2 className="font-display text-base font-extrabold">
               سجل وحالة عمليات الاستيراد ({jobs.length})
             </h2>
+            {queueStats.running > 0 && (
+              <span className="rounded-full bg-sky-500/15 px-2 py-0.5 text-[11px] font-bold text-sky-700 dark:text-sky-400">
+                جاري: {queueStats.running}
+              </span>
+            )}
+            {queueStats.queued > 0 && (
+              <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-[11px] font-bold text-amber-700 dark:text-amber-300">
+                في الانتظار: {queueStats.queued}
+              </span>
+            )}
+            {queueStats.completed > 0 && (
+              <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                مكتمل: {queueStats.completed}
+              </span>
+            )}
+            {queueStats.failed > 0 && (
+              <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[11px] font-bold text-rose-600 dark:text-rose-400">
+                فشل: {queueStats.failed}
+              </span>
+            )}
           </div>
-          <button
-            type="button"
-            onClick={() => void loadInitial()}
-            className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-bold"
-            style={{
-              backgroundColor: 'var(--bg-surface-muted)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <ArrowsClockwise
-              size={14}
-              weight="bold"
-              className={hasActiveJobs ? 'animate-spin' : ''}
-            />
-            <span>تحديث</span>
-          </button>
+          <div className="flex items-center gap-2">
+            {(queueStats.completed > 0 || queueStats.failed > 0) && (
+              <button
+                type="button"
+                onClick={() => void handleClearFinishedJobs()}
+                className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-bold hover:text-rose-500"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                <Broom size={14} weight="bold" />
+                <span>مسح السجل المنتهي</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadInitial()}
+              className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-3 text-xs font-bold"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <ArrowsClockwise
+                size={14}
+                weight="bold"
+                className={hasActiveJobs ? 'animate-spin' : ''}
+              />
+              <span>تحديث</span>
+            </button>
+          </div>
         </div>
 
         {loadingJobs ? (
@@ -1658,6 +2163,20 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                         >
                           <Eye size={14} weight="bold" />
                           <span>عرض الألبوم</span>
+                        </button>
+                      )}
+                      {isFailed && /^https?:\/\//i.test(job.sourceUrl) && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRetryJob(job.id)}
+                          className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2.5 text-xs font-bold hover:border-[var(--accent)]"
+                          style={{
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-subtle)',
+                          }}
+                        >
+                          <ArrowsClockwise size={13} weight="bold" />
+                          <span>إعادة</span>
                         </button>
                       )}
                       {!isRunning && (

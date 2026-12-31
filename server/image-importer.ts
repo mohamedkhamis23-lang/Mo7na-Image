@@ -677,6 +677,137 @@ export function parseFngmlArticleHtml(html: string, pageUrl: string): ParsedArti
   };
 }
 
+export interface DiscoveredArchiveLink {
+  url: string;
+  title: string;
+  duplicate: DuplicateReport;
+}
+
+export function extractArticleLinksFromHtml(
+  html: string,
+  pageUrl: string
+): { links: { url: string; title: string }[]; nextPageUrl?: string } {
+  const results: { url: string; title: string }[] = [];
+  const seen = new Set<string>();
+
+  const pushLink = (rawHref: string, rawTitle: string) => {
+    const resolved = resolveMaybeRelativeUrl(rawHref, pageUrl);
+    if (!resolved || !/^https?:\/\//i.test(resolved)) return;
+    const norm = normalizeImportUrl(resolved);
+    if (!norm || seen.has(norm)) return;
+    // Skip root homepage & pagination links
+    try {
+      const parsed = new URL(resolved);
+      const p = parsed.pathname.replace(/\/+$/, '');
+      if (!p || /\/page\/\d+$/i.test(p)) return;
+    } catch {
+      return;
+    }
+    seen.add(norm);
+    results.push({
+      url: resolved,
+      title: stripHtmlToText(rawTitle) || resolved,
+    });
+  };
+
+  // 1. Primary WordPress archive pattern on fngml.com: <h2/h3 class="entry-title"><a href="...">Title</a></h2>
+  const headingRe =
+    /<h[1-4]\b[^>]*\bclass\s*=\s*["'][^"']*\bentry-title\b[^"']*["'][^>]*>([\s\S]*?)<\/h[1-4]>/gi;
+  let hm: RegExpExecArray | null;
+  while ((hm = headingRe.exec(html)) !== null) {
+    const aMatch = hm[1].match(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>([\s\S]*?)<\/a>/i);
+    if (aMatch?.[1]) {
+      pushLink(aMatch[1], aMatch[2] || '');
+    }
+  }
+
+  // 2. Fallback: <a rel="bookmark" href="...">Title</a>
+  if (results.length === 0) {
+    const bookmarkRe = /<a\b[^>]*\brel\s*=\s*["'][^"']*\bbookmark\b[^"']*["'][^>]*>([\s\S]*?)<\/a>/gi;
+    let bm: RegExpExecArray | null;
+    while ((bm = bookmarkRe.exec(html)) !== null) {
+      const openTag = bm[0].match(/^<a\b[^>]*>/i)?.[0] || '';
+      const href = getTagAttr(openTag, 'href');
+      if (href) pushLink(href, bm[1] || '');
+    }
+  }
+
+  // Next pagination link: <a class="next page-numbers" href="...">
+  let nextPageUrl: string | undefined;
+  const nextPatterns = [
+    /<a\b[^>]*\bclass\s*=\s*["'][^"']*\bnext\b[^"']*["'][^>]*\bhref\s*=\s*["']([^"']+)["']/i,
+    /<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*\bclass\s*=\s*["'][^"']*\bnext\b[^"']*["']/i,
+    /<link\b[^>]*\brel\s*=\s*["']next["'][^>]*\bhref\s*=\s*["']([^"']+)["']/i,
+  ];
+  for (const re of nextPatterns) {
+    const nm = html.match(re);
+    if (nm?.[1]) {
+      const resolvedNext = resolveMaybeRelativeUrl(nm[1], pageUrl);
+      if (resolvedNext && /^https?:\/\//i.test(resolvedNext)) {
+        nextPageUrl = resolvedNext;
+        break;
+      }
+    }
+  }
+
+  return { links: results, nextPageUrl };
+}
+
+export async function discoverArchiveLinks(input: {
+  source: string;
+  url: string;
+  maxPages?: number;
+}): Promise<{
+  sourceUrl: string;
+  pagesScanned: number;
+  nextPageUrl?: string;
+  links: DiscoveredArchiveLink[];
+}> {
+  const srcConfig = getImportSource(input.source);
+  const startUrl = (input.url || '').trim();
+  if (!startUrl || !/^https?:\/\//i.test(startUrl)) {
+    throw new Error('الرجاء إدخال رابط صفحة تصنيف أو أرشيف صالح يبدأ بـ http:// أو https://');
+  }
+
+  const maxPages = Math.min(5, Math.max(1, Math.round(Number(input.maxPages) || 1)));
+  const allLinks: { url: string; title: string }[] = [];
+  const seenUrls = new Set<string>();
+
+  let currentUrl: string | undefined = startUrl;
+  let pagesScanned = 0;
+  let nextPageUrl: string | undefined;
+
+  for (let p = 0; p < maxPages && currentUrl; p++) {
+    const html = await fetchPageHtml(currentUrl, srcConfig.referer);
+    pagesScanned += 1;
+    const extracted = extractArticleLinksFromHtml(html, currentUrl);
+    for (const item of extracted.links) {
+      const norm = normalizeImportUrl(item.url);
+      if (!seenUrls.has(norm)) {
+        seenUrls.add(norm);
+        allLinks.push(item);
+      }
+    }
+    nextPageUrl = extracted.nextPageUrl;
+    if (!nextPageUrl || normalizeImportUrl(nextPageUrl) === normalizeImportUrl(currentUrl)) {
+      nextPageUrl = undefined;
+      break;
+    }
+    currentUrl = nextPageUrl;
+  }
+
+  return {
+    sourceUrl: startUrl,
+    pagesScanned,
+    nextPageUrl,
+    links: allLinks.map((item) => ({
+      url: item.url,
+      title: item.title,
+      duplicate: checkDuplicateImport({ sourceUrl: item.url, title: item.title }),
+    })),
+  };
+}
+
 // ==================== IMAGE BINARY METADATA DETECTION ====================
 
 interface DetectedImageInfo {
@@ -1437,6 +1568,60 @@ export function deleteImportJob(id: string): boolean {
   return true;
 }
 
+export function clearFinishedImportJobs(): number {
+  const info = db
+    .prepare("DELETE FROM album_imports WHERE status IN ('completed', 'failed')")
+    .run();
+  return Number(info.changes || 0);
+}
+
+export function retryImportJob(id: string, adminUsername: string): ImportJobView {
+  const row = db
+    .prepare('SELECT * FROM album_imports WHERE id = ?')
+    .get(id) as unknown as ImportJobRow | undefined;
+  if (!row) {
+    throw new Error('مهمة الاستيراد غير موجودة.');
+  }
+  if (row.status === 'running' || row.status === 'queued') {
+    throw new Error('هذه المهمة قيد التنفيذ بالفعل.');
+  }
+  const sourceUrl = (row.source_url || '').trim();
+  if (!/^https?:\/\//i.test(sourceUrl)) {
+    throw new Error('لا يمكن إعادة المحاولة لمهمة بدون رابط أصلي.');
+  }
+
+  const people = safeJsonParse<string[]>(row.people_json, []);
+  const tags = safeJsonParse<string[]>(row.tags_json, []);
+  const category = row.category && row.category !== '__auto__' ? row.category : undefined;
+
+  updateJobProgress(id, {
+    status: 'queued',
+    stage: 'queued',
+    progress: 0,
+    downloaded_images: 0,
+    failed_images: 0,
+    error_message: null,
+  });
+
+  jobQueue.push({
+    jobId: id,
+    input: {
+      source: row.source_id,
+      url: sourceUrl,
+      defaultCategory: category || '__auto__',
+      mapCategoryToPeople: true,
+      useOriginalDate: true,
+      people,
+      tags,
+      allowDuplicate: row.is_duplicate === 1,
+    },
+    adminUsername,
+  });
+  void drainQueue();
+
+  return getImportJob(id)!;
+}
+
 export class DuplicateImportError extends Error {
   public readonly duplicate: DuplicateReport;
   constructor(duplicate: DuplicateReport) {
@@ -1472,7 +1657,8 @@ export function enqueueImportJob(
   const id = `imp-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const now = Date.now();
   const cleanTitle = decodeHtmlEntities(input.title || '').trim();
-  const cleanCategory = decodeHtmlEntities(input.category || input.defaultCategory || '').trim();
+  const rawCat = input.category || (input.defaultCategory !== '__auto__' ? input.defaultCategory : '');
+  const cleanCategory = decodeHtmlEntities(rawCat || '').trim();
   const cleanPeople = Array.isArray(input.people)
     ? input.people.map((p) => decodeHtmlEntities(p).trim()).filter(Boolean)
     : [];
@@ -1584,16 +1770,31 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
               ? input.defaultCategory.trim()
               : suggestions.suggestedCategory;
         }
-        if (people.length === 0) {
-          const autoPeople = new Set<string>(suggestions.suggestedPeople);
-          if (input.mapCategoryToPeople) {
-            for (const c of parsed.categories) {
-              if (c.trim()) autoPeople.add(c.trim());
-            }
+        // Merge batch/manual people with auto-matched & optional entry-category people
+        const mergedPeople = [...people];
+        const addPerson = (name: string) => {
+          const clean = name.trim();
+          if (!clean) return;
+          if (!mergedPeople.some((p) => normalizeArabic(p) === normalizeArabic(clean))) {
+            mergedPeople.push(clean);
           }
-          people = Array.from(autoPeople);
+        };
+        for (const p of suggestions.suggestedPeople) addPerson(p);
+        if (input.mapCategoryToPeople) {
+          for (const c of parsed.categories) addPerson(c);
         }
-        if (tags.length === 0) tags = parsed.tags;
+        people = mergedPeople;
+
+        // Merge batch/manual tags with extracted article tags
+        const mergedTags = [...tags];
+        for (const t of parsed.tags) {
+          const clean = t.trim().replace(/^#+/, '');
+          if (clean && !mergedTags.some((x) => normalizeArabic(x) === normalizeArabic(clean))) {
+            mergedTags.push(clean);
+          }
+        }
+        tags = mergedTags;
+
         if (images.length === 0) images = parsed.images;
         if (!coverImageUrl) coverImageUrl = parsed.ogImage || images[0]?.url || '';
       }

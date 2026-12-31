@@ -161,6 +161,19 @@ export interface ImportPreviewResult {
   duplicate: ImportDuplicateReport;
 }
 
+export interface DiscoveredArchiveLink {
+  url: string;
+  title: string;
+  duplicate: ImportDuplicateReport;
+}
+
+export interface DiscoverArchiveLinksResult {
+  sourceUrl: string;
+  pagesScanned: number;
+  nextPageUrl?: string;
+  links: DiscoveredArchiveLink[];
+}
+
 export type ImportJobStage =
   | 'queued'
   | 'scraping'
@@ -424,6 +437,12 @@ export const adminApi = {
         body: JSON.stringify(payload),
       }),
 
+    discoverLinks: (payload: { source: string; url: string; maxPages?: number }) =>
+      adminFetch<DiscoverArchiveLinksResult>('/api/admin/import/discover-links', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }),
+
     checkDuplicates: (urls: string[]) =>
       adminFetch<{
         total: number;
@@ -465,6 +484,8 @@ export const adminApi = {
       mapCategoryToPeople?: boolean;
       useOriginalDate?: boolean;
       featured?: boolean;
+      people?: string[];
+      tags?: string[];
     }) =>
       adminFetch<{
         queued: ImportJobRecord[];
@@ -475,8 +496,19 @@ export const adminApi = {
         body: JSON.stringify(payload),
       }),
 
-    listJobs: (limit = 50) =>
+    listJobs: (limit = 100) =>
       adminFetch<{ jobs: ImportJobRecord[] }>(`/api/admin/import/jobs?limit=${limit}`),
+
+    retryJob: (id: string) =>
+      adminFetch<{ job: ImportJobRecord }>(
+        `/api/admin/import/jobs/${encodeURIComponent(id)}/retry`,
+        { method: 'POST' }
+      ),
+
+    clearFinishedJobs: () =>
+      adminFetch<{ ok: boolean; removed: number }>('/api/admin/import/jobs/clear-finished', {
+        method: 'POST',
+      }),
 
     deleteJob: (id: string) =>
       adminFetch<{ deleted: boolean; id: string }>(

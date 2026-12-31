@@ -3,7 +3,9 @@ import { AuthedRequest } from './auth';
 import { db } from './db';
 import {
   checkDuplicateImport,
+  clearFinishedImportJobs,
   deleteImportJob,
+  discoverArchiveLinks,
   DuplicateImportError,
   enqueueImportJob,
   fetchRemoteImageBuffer,
@@ -12,6 +14,7 @@ import {
   IMPORT_SOURCES,
   listImportJobs,
   previewImageImport,
+  retryImportJob,
 } from './image-importer';
 
 export const importerRouter = Router();
@@ -44,13 +47,29 @@ importerRouter.post('/preview', async (req, res) => {
   }
 });
 
+// POST /api/admin/import/discover-links — extract article links from a category/archive page
+importerRouter.post('/discover-links', async (req, res) => {
+  const source = typeof req.body?.source === 'string' ? req.body.source : 'fngml.com';
+  const url = typeof req.body?.url === 'string' ? req.body.url : '';
+  const maxPages = Number(req.body?.maxPages) || 1;
+
+  try {
+    const result = await discoverArchiveLinks({ source, url, maxPages });
+    res.json(result);
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'تعذّر استخراج الروابط من الصفحة.',
+    });
+  }
+});
+
 // POST /api/admin/import/check-duplicates — check batch URLs for duplicates
 importerRouter.post('/check-duplicates', (req, res) => {
   const rawUrls: unknown[] = Array.isArray(req.body?.urls) ? req.body.urls : [];
   const results = rawUrls
     .map((u) => (typeof u === 'string' ? u.trim() : ''))
     .filter(Boolean)
-    .slice(0, 100)
+    .slice(0, 200)
     .map((url) => ({
       url,
       duplicate: checkDuplicateImport({ sourceUrl: url }),
@@ -76,11 +95,21 @@ importerRouter.post('/jobs', (req: AuthedRequest, res) => {
     const mapCategoryToPeople = Boolean(req.body?.mapCategoryToPeople);
     const useOriginalDate = req.body?.useOriginalDate !== false;
     const featured = Boolean(req.body?.featured);
+    const sharedPeople = Array.isArray(req.body?.people)
+      ? (req.body.people as unknown[])
+          .map((p) => (typeof p === 'string' ? p.trim() : ''))
+          .filter(Boolean)
+      : undefined;
+    const sharedTags = Array.isArray(req.body?.tags)
+      ? (req.body.tags as unknown[])
+          .map((t) => (typeof t === 'string' ? t.trim() : ''))
+          .filter(Boolean)
+      : undefined;
 
     const urls = (req.body.urls as unknown[])
       .map((u) => (typeof u === 'string' ? u.trim() : ''))
       .filter(Boolean)
-      .slice(0, 50);
+      .slice(0, 200);
 
     if (urls.length === 0) {
       res.status(400).json({ error: 'الرجاء إدخال رابط واحد على الأقل للاستيراد.' });
@@ -102,6 +131,8 @@ importerRouter.post('/jobs', (req: AuthedRequest, res) => {
             mapCategoryToPeople,
             useOriginalDate,
             featured,
+            people: sharedPeople,
+            tags: sharedTags,
             allowDuplicate: !skipDuplicates,
           },
           adminUsername
@@ -167,8 +198,26 @@ importerRouter.post('/jobs', (req: AuthedRequest, res) => {
 
 // GET /api/admin/import/jobs — list import jobs & history
 importerRouter.get('/jobs', (req, res) => {
-  const limit = Number(req.query.limit) || 50;
+  const limit = Number(req.query.limit) || 100;
   res.json({ jobs: listImportJobs(limit) });
+});
+
+// POST /api/admin/import/jobs/clear-finished — remove completed/failed history logs
+importerRouter.post('/jobs/clear-finished', (_req, res) => {
+  const removed = clearFinishedImportJobs();
+  res.json({ ok: true, removed });
+});
+
+// POST /api/admin/import/jobs/:id/retry — re-queue a failed job
+importerRouter.post('/jobs/:id/retry', (req: AuthedRequest, res) => {
+  try {
+    const job = retryImportJob(String(req.params.id), req.adminUser?.username || 'admin');
+    res.status(202).json({ job });
+  } catch (err) {
+    res.status(400).json({
+      error: err instanceof Error ? err.message : 'تعذّر إعادة محاولة المهمة.',
+    });
+  }
 });
 
 // GET /api/admin/import/jobs/:id — get single job progress
