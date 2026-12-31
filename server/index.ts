@@ -8,6 +8,8 @@ import { closeDatabase, initDatabase, UPLOADS_DIR } from './db';
 import { getSiteSettings, initAdminDefaults, requireAdmin } from './auth';
 import { seedIfEmpty } from './seed';
 import { adminRouter } from './admin-routes';
+import { registerSeoRoutes, renderSeoHtml } from './seo';
+import { submitIndexNowUrls } from './indexnow';
 import { markStaleImportJobsOnStartup } from './image-importer';
 import {
   addAlbumComment,
@@ -110,6 +112,9 @@ function buildCoreRouter(): Router {
 
   // Mount Admin API router
   router.use('/api/admin', adminRouter);
+
+  // Register SEO routes (robots.txt, sitemap.xml, IndexNow <key>.txt)
+  registerSeoRoutes(router);
 
   // Dynamic PWA Web App Manifest (respects BASE_PATH automatically)
   router.get('/manifest.webmanifest', (_req, res) => {
@@ -368,6 +373,7 @@ function buildCoreRouter(): Router {
       photos,
     });
 
+    void submitIndexNowUrls(['/', `/album/${encodeURIComponent(album.slug)}`]);
     res.status(201).json({ album });
   });
 
@@ -424,8 +430,10 @@ function buildCoreRouter(): Router {
         next();
         return;
       }
+      const rawHtml = fs.readFileSync(indexPath, 'utf8');
+      const rendered = renderSeoHtml(req, rawHtml);
       res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(indexPath);
+      res.type('text/html; charset=utf-8').send(rendered);
     });
   }
 

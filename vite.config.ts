@@ -9,7 +9,7 @@ const basePath =
     : `${rawBase.startsWith('/') ? rawBase : `/${rawBase}`}`.replace(/\/+$/, '');
 
 const viteBase = basePath ? `${basePath}/` : '/';
-const apiTarget = `http://127.0.0.1:${process.env.PORT || 4002}`;
+const apiPort = process.env.PORT || '4002';
 
 export default defineConfig({
   base: viteBase,
@@ -17,11 +17,23 @@ export default defineConfig({
   server: {
     proxy: {
       [`${basePath}/api`]: {
-        target: apiTarget,
+        target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
       [`${basePath}/uploads`]: {
-        target: apiTarget,
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+      },
+      [`${basePath}/robots.txt`]: {
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+      },
+      [`${basePath}/sitemap.xml`]: {
+        target: `http://127.0.0.1:${apiPort}`,
+        changeOrigin: true,
+      },
+      [`^${basePath}/[a-zA-Z0-9-]{8,128}\\.txt$`]: {
+        target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
     },

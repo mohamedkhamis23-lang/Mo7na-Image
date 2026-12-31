@@ -37,6 +37,7 @@ import {
   trackAnalyticsEvent,
 } from './services/api';
 import { adminApi, getAdminToken, type SiteSettings } from './services/adminApi';
+import { ensureGoogleAnalyticsLoaded, trackPageView } from './utils/analytics';
 import {
   STORAGE_EXPLORER_STATS_KEY,
   STORAGE_FOLLOWED_CATEGORIES_KEY,
@@ -90,6 +91,11 @@ function isAdminLocation(): boolean {
 }
 
 function getSlugFromLocation(): string | null {
+  const rel = stripBase(window.location.pathname).replace(/\/+$/, '');
+  const pathMatch = rel.match(/^\/album\/([^/]+)$/);
+  if (pathMatch) {
+    return decodeURIComponent(pathMatch[1]);
+  }
   const hash = window.location.hash;
   if (hash.startsWith('#album/')) {
     return decodeURIComponent(hash.slice('#album/'.length));
@@ -106,6 +112,12 @@ export default function App() {
     siteTagline: 'ألبومات وصور عربية عالية الدقة',
     siteDescription:
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
+    siteUrl: 'https://mo7na.com/image',
+    googleAnalyticsId: '',
+    googleSiteVerification: '',
+    bingSiteVerification: '',
+    indexNowEnabled: true,
+    indexNowKey: '',
     albumsPerPage: 15,
     allowPublicUploads: false,
   });
@@ -273,6 +285,34 @@ export default function App() {
           ? `مجموعتي — ${siteSettings.siteName}`
           : `${siteSettings.siteName} — ${siteSettings.siteTagline}`;
   }, [siteSettings, activeTab]);
+
+  // Load GA4 dynamically if configured in Site Settings
+  useEffect(() => {
+    if (siteSettings.googleAnalyticsId) {
+      ensureGoogleAnalyticsLoaded(siteSettings.googleAnalyticsId);
+    }
+  }, [siteSettings.googleAnalyticsId]);
+
+  // Track SPA pageviews in GA4
+  useEffect(() => {
+    if (activeTab === 'admin') return;
+    const appPath = selectedAlbumSlug
+      ? `/album/${encodeURIComponent(selectedAlbumSlug)}`
+      : activeTab === 'discover'
+        ? '/'
+        : `/${activeTab}`;
+    const albumObj = selectedAlbumSlug
+      ? albums.find((a) => a.slug === selectedAlbumSlug)
+      : undefined;
+    trackPageView({
+      appPath,
+      title: albumObj
+        ? `${albumObj.title} — ${siteSettings.siteName}`
+        : `${siteSettings.siteName} — ${siteSettings.siteTagline}`,
+      albumId: albumObj?.id,
+      albumTitle: albumObj?.title,
+    });
+  }, [activeTab, selectedAlbumSlug, albums, siteSettings.siteName, siteSettings.siteTagline]);
 
   // Persist localStorage states
   useEffect(() => {
@@ -589,7 +629,7 @@ export default function App() {
       } else {
         setLightboxState(null);
       }
-      window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(album.slug)}`);
+      window.history.pushState(null, '', withBase(`/album/${encodeURIComponent(album.slug)}`));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [recordViewingAlbum]
@@ -607,7 +647,7 @@ export default function App() {
       if (typeof startPhotoIndex === 'number') {
         setLightboxState({ index: startPhotoIndex, autoplay: false });
       }
-      window.history.pushState(null, '', `${withBase('/')}#album/${encodeURIComponent(slug)}`);
+      window.history.pushState(null, '', withBase(`/album/${encodeURIComponent(slug)}`));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [albums, openAlbum]

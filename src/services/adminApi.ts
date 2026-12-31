@@ -13,8 +13,27 @@ export interface SiteSettings {
   siteName: string;
   siteTagline: string;
   siteDescription: string;
+  siteUrl: string;
+  googleAnalyticsId: string;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  indexNowEnabled: boolean;
+  indexNowKey: string;
   albumsPerPage: number;
   allowPublicUploads: boolean;
+}
+
+export interface IndexNowStatus {
+  enabled: boolean;
+  key: string;
+  keyFilePath: string;
+  keyLocation: string;
+  host: string;
+  siteUrlConfigured: boolean;
+  lastStatus: string;
+  lastSubmittedAt: string;
+  lastUrlCount: number;
+  lastMessage: string;
 }
 
 export interface CategorySummary {
@@ -76,6 +95,7 @@ export interface AdminOverviewResponse {
     dbPath: string;
   };
   settings: SiteSettings;
+  indexNow: IndexNowStatus;
 }
 
 export interface CreateAdminAlbumPayload {
@@ -373,12 +393,26 @@ export const adminApi = {
       method: 'DELETE',
     }),
 
-  getSettings: () => adminFetch<{ settings: SiteSettings }>('/api/admin/settings'),
+  getSettings: () =>
+    adminFetch<{ settings: SiteSettings; indexNow: IndexNowStatus }>('/api/admin/settings'),
 
   updateSettings: (payload: Partial<SiteSettings>) =>
-    adminFetch<{ settings: SiteSettings }>('/api/admin/settings', {
+    adminFetch<{ settings: SiteSettings; indexNow: IndexNowStatus }>('/api/admin/settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+
+  submitIndexNow: () =>
+    adminFetch<{
+      result: { ok: boolean; submittedCount: number; message: string };
+      indexNow: IndexNowStatus;
+    }>('/api/admin/indexnow/submit', {
+      method: 'POST',
+    }),
+
+  regenerateIndexNowKey: () =>
+    adminFetch<{ key: string; indexNow: IndexNowStatus }>('/api/admin/indexnow/regenerate-key', {
+      method: 'POST',
     }),
 
   importer: {

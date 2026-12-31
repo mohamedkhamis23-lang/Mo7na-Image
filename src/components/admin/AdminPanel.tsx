@@ -27,6 +27,8 @@ import {
   ArrowSquareOut,
   ClockCounterClockwise,
   Users,
+  GlobeHemisphereEast,
+  PaperPlaneTilt,
 } from '@phosphor-icons/react';
 import {
   adminApi,
@@ -34,6 +36,7 @@ import {
   AdminUser,
   CategorySummary,
   getAdminToken,
+  IndexNowStatus,
   MediaFileItem,
   setAdminToken,
   SiteSettings,
@@ -132,9 +135,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     siteName: 'مَعرِض',
     siteTagline: 'ألبومات وصور عربية عالية الدقة',
     siteDescription: '',
+    siteUrl: 'https://mo7na.com/image',
+    googleAnalyticsId: '',
+    googleSiteVerification: '',
+    bingSiteVerification: '',
+    indexNowEnabled: true,
+    indexNowKey: '',
     albumsPerPage: 15,
     allowPublicUploads: false,
   });
+  const [indexNow, setIndexNow] = useState<IndexNowStatus | null>(null);
+  const [submittingIndexNow, setSubmittingIndexNow] = useState(false);
   const [savingSettings, setSavingSettings] = useState(false);
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -177,6 +188,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ]);
       setOverview(ov);
       setSettingsForm(ov.settings);
+      setIndexNow(ov.indexNow);
       setAlbums(albRes.albums);
       setPeople(pplRes.people);
       setCategories(catRes.categories);
@@ -395,14 +407,39 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     setSavingSettings(true);
     try {
-      const { settings } = await adminApi.updateSettings(settingsForm);
+      const { settings, indexNow: nextIndexNow } = await adminApi.updateSettings(settingsForm);
       setSettingsForm(settings);
+      setIndexNow(nextIndexNow);
       onSettingsUpdated(settings);
-      onNotify('تم حفظ إعدادات الموقع بنجاح');
+      onNotify('تم حفظ إعدادات الموقع والـ SEO بنجاح');
     } catch (err) {
       onNotify(err instanceof Error ? err.message : 'تعذر حفظ الإعدادات');
     } finally {
       setSavingSettings(false);
+    }
+  };
+
+  const handleSubmitIndexNow = async () => {
+    setSubmittingIndexNow(true);
+    try {
+      const { result, indexNow: nextStatus } = await adminApi.submitIndexNow();
+      setIndexNow(nextStatus);
+      onNotify(result.message);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر الإرسال إلى IndexNow');
+    } finally {
+      setSubmittingIndexNow(false);
+    }
+  };
+
+  const handleRegenerateIndexNowKey = async () => {
+    try {
+      const { indexNow: nextStatus } = await adminApi.regenerateIndexNowKey();
+      setIndexNow(nextStatus);
+      setSettingsForm((s) => ({ ...s, indexNowKey: nextStatus.key }));
+      onNotify('تم توليد مفتاح IndexNow جديد');
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذر توليد المفتاح');
     }
   };
 
@@ -1738,6 +1775,111 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               </div>
             </div>
 
+            <div className="space-y-3 border-t pt-4" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center gap-2">
+                <GlobeHemisphereEast size={18} weight="duotone" style={{ color: 'var(--accent)' }} />
+                <h3 className="font-display text-sm font-extrabold">
+                  Google Search Console و Google Analytics و Bing
+                </h3>
+              </div>
+
+              <div>
+                <label htmlFor="set-siteurl" className="mb-1 block text-xs font-bold">
+                  الرابط الرسمي للموقع (Site URL)
+                </label>
+                <input
+                  id="set-siteurl"
+                  type="url"
+                  dir="ltr"
+                  value={settingsForm.siteUrl}
+                  onChange={(e) => setSettingsForm((s) => ({ ...s, siteUrl: e.target.value }))}
+                  placeholder="https://mo7na.com/image"
+                  className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+              </div>
+
+              <div>
+                <label htmlFor="set-ga4" className="mb-1 block text-xs font-bold">
+                  معرّف Google Analytics (GA4 Measurement ID)
+                </label>
+                <input
+                  id="set-ga4"
+                  type="text"
+                  dir="ltr"
+                  value={settingsForm.googleAnalyticsId}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, googleAnalyticsId: e.target.value }))
+                  }
+                  placeholder="G-XXXXXXXXXX"
+                  className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="set-gsc" className="mb-1 block text-xs font-bold">
+                    Google Search Console (meta content)
+                  </label>
+                  <input
+                    id="set-gsc"
+                    type="text"
+                    dir="ltr"
+                    value={settingsForm.googleSiteVerification}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, googleSiteVerification: e.target.value }))
+                    }
+                    placeholder="google-site-verification token"
+                    className="h-10 w-full rounded-xl border px-3.5 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-bing" className="mb-1 block text-xs font-bold">
+                    Bing Webmaster (msvalidate.01)
+                  </label>
+                  <input
+                    id="set-bing"
+                    type="text"
+                    dir="ltr"
+                    value={settingsForm.bingSiteVerification}
+                    onChange={(e) =>
+                      setSettingsForm((s) => ({ ...s, bingSiteVerification: e.target.value }))
+                    }
+                    placeholder="Bing msvalidate.01 token"
+                    className="h-10 w-full rounded-xl border px-3.5 text-xs outline-none focus:border-[var(--accent)]"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-bold">
+                <input
+                  type="checkbox"
+                  checked={settingsForm.indexNowEnabled}
+                  onChange={(e) =>
+                    setSettingsForm((s) => ({ ...s, indexNowEnabled: e.target.checked }))
+                  }
+                  className="h-4 w-4 accent-[var(--accent)]"
+                />
+                <span>إرسال الروابط تلقائياً إلى Bing / IndexNow عند نشر أو تعديل أي ألبوم</span>
+              </label>
+            </div>
+
             <button
               type="submit"
               disabled={savingSettings}
@@ -1750,6 +1892,114 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           </form>
 
           <div className="space-y-6">
+            {/* Sitemap & Bing IndexNow Tools */}
+            {indexNow && (
+              <div
+                className="space-y-3 rounded-2xl border p-5 sm:p-6"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <h2 className="font-display text-lg font-extrabold">
+                    خرائط الموقع و Bing IndexNow
+                  </h2>
+                  <span
+                    className="rounded-full px-2.5 py-0.5 text-[11px] font-bold"
+                    style={{
+                      backgroundColor: indexNow.enabled
+                        ? 'rgba(31, 122, 76, 0.14)'
+                        : 'var(--bg-surface-muted)',
+                      color: indexNow.enabled ? 'var(--rating-high)' : 'var(--text-muted)',
+                    }}
+                  >
+                    {indexNow.enabled ? 'مفعّل' : 'متوقف'}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5 text-xs">
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--text-muted)' }}>Sitemap XML:</span>
+                    <a
+                      href={`${settingsForm.siteUrl.replace(/\/+$/, '')}/sitemap.xml`}
+                      target="_blank"
+                      rel="noreferrer"
+                      dir="ltr"
+                      className="truncate font-semibold underline"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      {settingsForm.siteUrl.replace(/\/+$/, '')}/sitemap.xml
+                    </a>
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span style={{ color: 'var(--text-muted)' }}>robots.txt:</span>
+                    <a
+                      href={`${settingsForm.siteUrl.replace(/\/+$/, '')}/robots.txt`}
+                      target="_blank"
+                      rel="noreferrer"
+                      dir="ltr"
+                      className="truncate font-semibold underline"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      {settingsForm.siteUrl.replace(/\/+$/, '')}/robots.txt
+                    </a>
+                  </div>
+                  {indexNow.keyLocation && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span style={{ color: 'var(--text-muted)' }}>IndexNow Key:</span>
+                      <a
+                        href={indexNow.keyLocation}
+                        target="_blank"
+                        rel="noreferrer"
+                        dir="ltr"
+                        className="truncate font-mono text-[11px] underline"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        {indexNow.keyLocation}
+                      </a>
+                    </div>
+                  )}
+                </div>
+
+                {indexNow.lastMessage && (
+                  <p
+                    className="rounded-xl border px-3 py-2 text-xs"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {indexNow.lastMessage}
+                  </p>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={submittingIndexNow}
+                    onClick={handleSubmitIndexNow}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-bold text-white disabled:opacity-60"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    <PaperPlaneTilt size={15} weight="bold" />
+                    <span>
+                      {submittingIndexNow ? 'جاري الإرسال...' : 'إرسال الروابط إلى Bing الآن'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleRegenerateIndexNowKey}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold hover:border-[var(--accent)]"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <ArrowsClockwise size={14} weight="bold" />
+                    <span>تجديد المفتاح</span>
+                  </button>
+                </div>
+              </div>
+            )}
             <form
               onSubmit={handleChangePassword}
               className="space-y-4 rounded-2xl border p-5 sm:p-6"

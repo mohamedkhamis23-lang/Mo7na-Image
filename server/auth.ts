@@ -12,6 +12,12 @@ export interface SiteSettings {
   siteName: string;
   siteTagline: string;
   siteDescription: string;
+  siteUrl: string;
+  googleAnalyticsId: string;
+  googleSiteVerification: string;
+  bingSiteVerification: string;
+  indexNowEnabled: boolean;
+  indexNowKey: string;
   albumsPerPage: number;
   allowPublicUploads: boolean;
 }
@@ -63,11 +69,26 @@ export function initAdminDefaults(): void {
     }
   }
 
+  const envIndexNowKey = (process.env.INDEXNOW_KEY || '').trim();
+  const initialIndexNowKey = /^[a-zA-Z0-9-]{8,128}$/.test(envIndexNowKey)
+    ? envIndexNowKey
+    : crypto.randomBytes(16).toString('hex');
+
   const defaults: Record<string, string> = {
     siteName: 'مَعرِض',
     siteTagline: 'ألبومات وصور عربية عالية الدقة',
     siteDescription:
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
+    siteUrl: (process.env.PUBLIC_SITE_URL || 'https://mo7na.com/image').trim(),
+    googleAnalyticsId: (process.env.GOOGLE_ANALYTICS_ID || '').trim(),
+    googleSiteVerification: (
+      process.env.GOOGLE_SITE_VERIFICATION || '77XWwglg4QAIaDxDASHdK7KJMZOoZZDb-xv4UbAKnlc'
+    ).trim(),
+    bingSiteVerification: (
+      process.env.BING_SITE_VERIFICATION || '026021040CD7FAFD958F244344D9854A'
+    ).trim(),
+    indexNowEnabled: 'true',
+    indexNowKey: initialIndexNowKey,
     albumsPerPage: '15',
     allowPublicUploads: 'false',
   };
@@ -92,8 +113,14 @@ export function getSiteSettings(): SiteSettings {
     siteDescription:
       map.siteDescription ||
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
+    siteUrl: map.siteUrl || 'https://mo7na.com/image',
+    googleAnalyticsId: map.googleAnalyticsId || '',
+    googleSiteVerification: map.googleSiteVerification || '',
+    bingSiteVerification: map.bingSiteVerification || '',
+    indexNowEnabled: map.indexNowEnabled !== 'false',
+    indexNowKey: map.indexNowKey || '',
     albumsPerPage: Math.min(60, Math.max(6, Number(map.albumsPerPage) || 15)),
-    allowPublicUploads: map.allowPublicUploads !== 'false',
+    allowPublicUploads: map.allowPublicUploads === 'true',
   };
 }
 
@@ -111,8 +138,32 @@ export function updateSiteSettings(partial: Partial<SiteSettings>): SiteSettings
   if (typeof partial.siteDescription === 'string') {
     upsert.run('siteDescription', partial.siteDescription.trim());
   }
+  if (typeof partial.siteUrl === 'string') {
+    upsert.run('siteUrl', partial.siteUrl.trim().replace(/\/+$/, ''));
+  }
+  if (typeof partial.googleAnalyticsId === 'string') {
+    upsert.run('googleAnalyticsId', partial.googleAnalyticsId.trim());
+  }
+  if (typeof partial.googleSiteVerification === 'string') {
+    upsert.run('googleSiteVerification', partial.googleSiteVerification.trim());
+  }
+  if (typeof partial.bingSiteVerification === 'string') {
+    upsert.run('bingSiteVerification', partial.bingSiteVerification.trim());
+  }
+  if (typeof partial.indexNowEnabled === 'boolean') {
+    upsert.run('indexNowEnabled', partial.indexNowEnabled ? 'true' : 'false');
+  }
+  if (
+    typeof partial.indexNowKey === 'string' &&
+    /^[a-zA-Z0-9-]{8,128}$/.test(partial.indexNowKey.trim())
+  ) {
+    upsert.run('indexNowKey', partial.indexNowKey.trim());
+  }
   if (typeof partial.albumsPerPage === 'number' && Number.isFinite(partial.albumsPerPage)) {
-    upsert.run('albumsPerPage', String(Math.min(60, Math.max(6, Math.round(partial.albumsPerPage)))));
+    upsert.run(
+      'albumsPerPage',
+      String(Math.min(60, Math.max(6, Math.round(partial.albumsPerPage))))
+    );
   }
   if (typeof partial.allowPublicUploads === 'boolean') {
     upsert.run('allowPublicUploads', partial.allowPublicUploads ? 'true' : 'false');

@@ -13,6 +13,12 @@ import {
 } from './auth';
 import { db, DB_PATH, logAdminAction, UPLOADS_DIR } from './db';
 import {
+  getIndexNowStatus,
+  regenerateIndexNowKey,
+  submitAllSiteUrlsToIndexNow,
+  submitIndexNowUrls,
+} from './indexnow';
+import {
   addPhotosToAlbum,
   createAlbum,
   createCategory,
@@ -176,6 +182,7 @@ adminRouter.get('/overview', (_req, res) => {
       dbPath: DB_PATH,
     },
     settings: getSiteSettings(),
+    indexNow: getIndexNowStatus(),
   });
 });
 
@@ -242,6 +249,7 @@ adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res
   });
 
   logAdminAction(req.adminUser!.username, 'إنشاء ألبوم', album.title, `${photos.length} صور`);
+  void submitIndexNowUrls(['/', `/album/${encodeURIComponent(album.slug)}`]);
   res.status(201).json({ album });
 });
 
@@ -284,6 +292,7 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
   }
 
   logAdminAction(req.adminUser!.username, 'تعديل ألبوم', updated.title);
+  void submitIndexNowUrls([`/album/${encodeURIComponent(updated.slug)}`]);
   res.json({ album: updated });
 });
 
@@ -547,9 +556,9 @@ adminRouter.delete('/media/:filename', (req: AuthedRequest, res) => {
   res.json({ ok: true });
 });
 
-// ===== 7. Site Settings =====
+// ===== 7. Site Settings & Search Engine Verification / IndexNow =====
 adminRouter.get('/settings', (_req, res) => {
-  res.json({ settings: getSiteSettings() });
+  res.json({ settings: getSiteSettings(), indexNow: getIndexNowStatus() });
 });
 
 adminRouter.put('/settings', (req: AuthedRequest, res) => {
@@ -557,10 +566,38 @@ adminRouter.put('/settings', (req: AuthedRequest, res) => {
     siteName: req.body?.siteName,
     siteTagline: req.body?.siteTagline,
     siteDescription: req.body?.siteDescription,
+    siteUrl: req.body?.siteUrl,
+    googleAnalyticsId: req.body?.googleAnalyticsId,
+    googleSiteVerification: req.body?.googleSiteVerification,
+    bingSiteVerification: req.body?.bingSiteVerification,
+    indexNowEnabled:
+      typeof req.body?.indexNowEnabled === 'boolean' ? req.body.indexNowEnabled : undefined,
+    indexNowKey: req.body?.indexNowKey,
     albumsPerPage:
       req.body?.albumsPerPage !== undefined ? Number(req.body.albumsPerPage) : undefined,
     allowPublicUploads: false,
   });
-  logAdminAction(req.adminUser!.username, 'تحديث إعدادات الموقع', updated.siteName);
-  res.json({ settings: updated });
+  logAdminAction(req.adminUser!.username, 'تحديث إعدادات الموقع والـ SEO', updated.siteName);
+  res.json({ settings: updated, indexNow: getIndexNowStatus() });
+});
+
+adminRouter.get('/indexnow/status', (_req, res) => {
+  res.json({ indexNow: getIndexNowStatus() });
+});
+
+adminRouter.post('/indexnow/submit', async (req: AuthedRequest, res) => {
+  const result = await submitAllSiteUrlsToIndexNow();
+  logAdminAction(
+    req.adminUser!.username,
+    'إرسال إلى Bing IndexNow',
+    `${result.submittedCount} رابط`,
+    result.ok ? 'نجاح' : 'فشل'
+  );
+  res.status(result.ok ? 200 : 400).json({ result, indexNow: getIndexNowStatus() });
+});
+
+adminRouter.post('/indexnow/regenerate-key', (req: AuthedRequest, res) => {
+  const key = regenerateIndexNowKey();
+  logAdminAction(req.adminUser!.username, 'توليد مفتاح IndexNow جديد', key.slice(0, 8));
+  res.json({ key, indexNow: getIndexNowStatus() });
 });
