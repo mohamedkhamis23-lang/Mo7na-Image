@@ -35,6 +35,7 @@ import {
 } from '../../services/adminApi';
 import { PersonSummary } from '../../types';
 import { resolveAssetUrl } from '../../utils/paths';
+import { BatchPreviewCard, BatchPreviewItem } from './BatchPreviewCard';
 
 interface AdminImportTabProps {
   categories: CategorySummary[];
@@ -166,6 +167,10 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
   >([]);
   const [skipDuplicates, setSkipDuplicates] = useState(true);
   const [submittingBatch, setSubmittingBatch] = useState(false);
+  const [batchPreviewItems, setBatchPreviewItems] = useState<BatchPreviewItem[]>([]);
+  const [fetchingBatchPreviews, setFetchingBatchPreviews] = useState(false);
+  const [submittingPreviewAll, setSubmittingPreviewAll] = useState(false);
+  const batchFetchAbortRef = useRef<boolean>(false);
 
   // Jobs list & polling
   const [jobs, setJobs] = useState<ImportJobRecord[]>([]);
@@ -561,6 +566,289 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       onNotify(err instanceof Error ? err.message : 'تعذّر بدء الاستيراد المتعدد');
     } finally {
       setSubmittingBatch(false);
+    }
+  };
+
+  const buildBatchPreviewEntry = useCallback(
+    (
+      id: string,
+      url: string,
+      p: ImportPreviewResult,
+      sharedPeople: string[],
+      sharedTags: string[],
+      expandByDefault: boolean
+    ): BatchPreviewItem => {
+      const initialPeople: string[] = [...sharedPeople];
+      const pushUnique = (arr: string[], val: string) => {
+        const clean = val.trim();
+        if (!clean) return;
+        if (!arr.some((x) => normalizeArabicText(x) === normalizeArabicText(clean))) {
+          arr.push(clean);
+        }
+      };
+      for (const sp of p.suggestedPeople) pushUnique(initialPeople, sp);
+      if (mapCategoryToPeople) {
+        for (const c of p.categories) pushUnique(initialPeople, c);
+      }
+
+      const initialTags: string[] = [...sharedTags];
+      for (const t of p.tags) pushUnique(initialTags, t);
+
+      return {
+        id,
+        url: p.sourceUrl || url,
+        source: selectedSource,
+        status: 'ready',
+        expanded: expandByDefault,
+        preview: p,
+        title: p.title,
+        description: p.description,
+        category: defaultCategory !== '__auto__' ? defaultCategory : p.suggestedCategory || 'عام',
+        publishedAt:
+          useOriginalDate && p.publishedAt
+            ? p.publishedAt
+            : new Date().toISOString().slice(0, 10),
+        people: initialPeople,
+        tags: initialTags,
+        images: p.images,
+        coverUrl: p.ogImage || p.images[0]?.url || '',
+        featured,
+        allowDuplicate: false,
+      };
+    },
+    [selectedSource, defaultCategory, mapCategoryToPeople, useOriginalDate, featured]
+  );
+
+  const handleFetchBatchPreviews = async () => {
+    if (parsedBatchUrls.length === 0) {
+      onNotify('أدخل رابطاً واحداً على الأقل لمعاينته');
+      return;
+    }
+
+    const sharedPeople = batchPeopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sharedTags = batchTagsText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+
+    const urlsToPreview = parsedBatchUrls.slice(0, 200);
+    const initialItems: BatchPreviewItem[] = urlsToPreview.map((url, idx) => ({
+      id: `bp-${Date.now()}-${idx}`,
+      url,
+      source: selectedSource,
+      status: 'loading',
+      expanded: false,
+      title: '',
+      description: '',
+      category: '',
+      publishedAt: '',
+      people: [],
+      tags: [],
+      images: [],
+      coverUrl: '',
+      featured,
+      allowDuplicate: false,
+    }));
+
+    batchFetchAbortRef.current = false;
+    setBatchPreviewItems(initialItems);
+    setFetchingBatchPreviews(true);
+
+    let cursor = 0;
+    let okCount = 0;
+    let errCount = 0;
+    const CONCURRENCY = 3;
+
+    const worker = async () => {
+      while (!batchFetchAbortRef.current) {
+        const idx = cursor;
+        cursor += 1;
+        if (idx >= initialItems.length) break;
+
+        const target = initialItems[idx];
+        try {
+          const res = await adminApi.importer.preview({
+            source: selectedSource,
+            url: target.url,
+          });
+          if (batchFetchAbortRef.current) break;
+          okCount += 1;
+          const built = buildBatchPreviewEntry(
+            target.id,
+            target.url,
+            res.preview,
+            sharedPeople,
+            sharedTags,
+            idx === 0 && initialItems.length <= 3
+          );
+          setBatchPreviewItems((prev) => prev.map((it) => (it.id === target.id ? built : it)));
+        } catch (err) {
+          if (batchFetchAbortRef.current) break;
+          errCount += 1;
+          const msg = err instanceof Error ? err.message : 'تعذّر جلب بيانات المقال';
+          setBatchPreviewItems((prev) =>
+            prev.map((it) =>
+              it.id === target.id ? { ...it, status: 'error', error: msg } : it
+            )
+          );
+        }
+      }
+    };
+
+    await Promise.all(
+      Array.from({ length: Math.min(CONCURRENCY, initialItems.length) }, () => worker())
+    );
+
+    if (batchFetchAbortRef.current) {
+      setBatchPreviewItems((prev) => prev.filter((it) => it.status !== 'loading'));
+      onNotify(`تم إيقاف الجلب بعد معاينة ${okCount} مقال`);
+    } else {
+      onNotify(
+        errCount > 0
+          ? `تمت معاينة ${okCount} مقال (${errCount} فشل) — يمكنك تعديل أو حذف أي مقال ثم الضغط على رفع الكل`
+          : `تمت معاينة جميع الروابط (${okCount}) بنجاح — راجعها ثم اضغط رفع الكل`
+      );
+    }
+    setFetchingBatchPreviews(false);
+  };
+
+  const handleRetryBatchPreviewItem = async (id: string) => {
+    const target = batchPreviewItems.find((x) => x.id === id);
+    if (!target) return;
+    const sharedPeople = batchPeopleText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const sharedTags = batchTagsText
+      .split(/[,،\n]+/)
+      .map((s) => s.trim().replace(/^#+/, ''))
+      .filter(Boolean);
+
+    setBatchPreviewItems((prev) =>
+      prev.map((it) => (it.id === id ? { ...it, status: 'loading', error: undefined } : it))
+    );
+    try {
+      const res = await adminApi.importer.preview({
+        source: target.source,
+        url: target.url,
+      });
+      const built = buildBatchPreviewEntry(id, target.url, res.preview, sharedPeople, sharedTags, false);
+      setBatchPreviewItems((prev) => prev.map((it) => (it.id === id ? built : it)));
+    } catch (err) {
+      setBatchPreviewItems((prev) =>
+        prev.map((it) =>
+          it.id === id
+            ? {
+                ...it,
+                status: 'error',
+                error: err instanceof Error ? err.message : 'تعذّر جلب بيانات المقال',
+              }
+            : it
+        )
+      );
+    }
+  };
+
+  const handlePatchBatchPreviewItem = (id: string, patch: Partial<BatchPreviewItem>) => {
+    setBatchPreviewItems((prev) => prev.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  };
+
+  const handleRemoveBatchPreviewItem = (id: string) => {
+    setBatchPreviewItems((prev) => prev.filter((it) => it.id !== id));
+  };
+
+  const isBatchPreviewUploadable = (it: BatchPreviewItem): boolean =>
+    it.status === 'ready' &&
+    Boolean(it.title.trim()) &&
+    it.images.length > 0 &&
+    (!it.preview?.duplicate.isDuplicate || it.allowDuplicate);
+
+  const batchPreviewStats = useMemo(() => {
+    let loading = 0;
+    let readyToUpload = 0;
+    let duplicates = 0;
+    let failedOrEmpty = 0;
+    for (const it of batchPreviewItems) {
+      if (it.status === 'loading') loading += 1;
+      else if (it.status === 'error' || it.images.length === 0) failedOrEmpty += 1;
+      else if (it.preview?.duplicate.isDuplicate && !it.allowDuplicate) duplicates += 1;
+      else if (it.title.trim()) readyToUpload += 1;
+    }
+    return {
+      total: batchPreviewItems.length,
+      loading,
+      readyToUpload,
+      duplicates,
+      failedOrEmpty,
+    };
+  }, [batchPreviewItems]);
+
+  const toBatchSubmitPayload = (it: BatchPreviewItem) => ({
+    source: it.source,
+    url: it.url,
+    title: it.title.trim(),
+    description: it.description.trim(),
+    publishedAt: it.publishedAt.trim() || undefined,
+    useOriginalDate,
+    category: it.category.trim() || 'عام',
+    people: it.people,
+    tags: it.tags,
+    coverImageUrl: it.coverUrl || it.images[0]?.url,
+    images: it.images,
+    featured: it.featured,
+    allowDuplicate: it.allowDuplicate,
+  });
+
+  const handleUploadSinglePreviewCard = async (id: string) => {
+    const target = batchPreviewItems.find((x) => x.id === id);
+    if (!target || !isBatchPreviewUploadable(target)) return;
+    try {
+      const res = await adminApi.importer.startJob(toBatchSubmitPayload(target));
+      setJobs((prev) => [res.job, ...prev]);
+      setBatchPreviewItems((prev) => prev.filter((x) => x.id !== id));
+      onNotify(`تمت جدولة رفع الألبوم: ${target.title}`);
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر بدء رفع الألبوم');
+    }
+  };
+
+  const handleUploadAllPreviewed = async () => {
+    const uploadable = batchPreviewItems.filter(isBatchPreviewUploadable);
+    if (uploadable.length === 0) {
+      onNotify('لا توجد مقالات جاهزة للرفع حالياً');
+      return;
+    }
+    setSubmittingPreviewAll(true);
+    try {
+      const res = await adminApi.importer.startBatchItems(uploadable.map(toBatchSubmitPayload));
+      if (res.queued.length > 0) {
+        setJobs((prev) => [...res.queued, ...prev]);
+      }
+      const queuedUrlSet = new Set(res.queued.map((j) => j.sourceUrl.toLowerCase()));
+      setBatchPreviewItems((prev) =>
+        prev.filter((it) => !queuedUrlSet.has(it.url.toLowerCase()))
+      );
+
+      const parts = [`تمت جدولة رفع ${res.queued.length} ألبوم بنجاح`];
+      if (res.skippedDuplicates.length > 0) {
+        parts.push(`وتم تخطي ${res.skippedDuplicates.length} مكرر`);
+      }
+      if (res.errors.length > 0) {
+        parts.push(`مع ${res.errors.length} أخطاء`);
+      }
+      onNotify(parts.join(' '));
+
+      if (res.queued.length === batchPreviewItems.length) {
+        setBatchText('');
+        setBatchChecks([]);
+      }
+    } catch (err) {
+      onNotify(err instanceof Error ? err.message : 'تعذّر رفع الألبومات المحددة');
+    } finally {
+      setSubmittingPreviewAll(false);
     }
   };
 
@@ -1858,13 +2146,13 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                   type="button"
                   onClick={handleCheckBatchDuplicates}
                   disabled={checkingBatch || parsedBatchUrls.length === 0}
-                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-4 text-xs font-bold disabled:opacity-50"
+                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold disabled:opacity-50"
                   style={{
                     backgroundColor: 'var(--bg-surface-muted)',
                     borderColor: 'var(--border-subtle)',
                   }}
                 >
-                  <ListChecks size={16} weight="bold" />
+                  <ListChecks size={15} weight="bold" />
                   <span>
                     {checkingBatch
                       ? 'جاري الفحص...'
@@ -1873,20 +2161,263 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                 </button>
                 <button
                   type="button"
-                  onClick={handleStartBatchImport}
-                  disabled={submittingBatch || parsedBatchUrls.length === 0}
-                  className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-5 text-xs font-bold text-white shadow-sm disabled:opacity-50"
+                  onClick={() => void handleFetchBatchPreviews()}
+                  disabled={fetchingBatchPreviews || parsedBatchUrls.length === 0}
+                  className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-5 text-xs font-bold text-white shadow-sm disabled:opacity-50 sm:text-sm"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
-                  <CloudArrowDown size={16} weight="bold" />
+                  <MagnifyingGlass size={16} weight="bold" />
                   <span>
-                    {submittingBatch
-                      ? 'جاري الجدولة...'
-                      : `بدء الاستيراد المتعدد (${parsedBatchUrls.length})`}
+                    {fetchingBatchPreviews
+                      ? `جاري المعاينة (${batchPreviewStats.total - batchPreviewStats.loading} / ${batchPreviewStats.total})...`
+                      : `جلب ومعاينة كل الروابط (${parsedBatchUrls.length})`}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartBatchImport}
+                  disabled={submittingBatch || parsedBatchUrls.length === 0}
+                  className="inline-flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-3.5 text-xs font-bold disabled:opacity-50"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <CloudArrowDown size={15} weight="bold" />
+                  <span>
+                    {submittingBatch ? 'جاري الجدولة...' : 'استيراد مباشر بدون معاينة'}
                   </span>
                 </button>
               </div>
             </div>
+
+            {/* Interactive Per-Link Preview Cards (Edit, Delete, Upload All) */}
+            {batchPreviewItems.length > 0 && (
+              <div
+                className="space-y-4 rounded-2xl border p-4 sm:p-5"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-strong)',
+                }}
+              >
+                {/* Top Batch Preview Toolbar */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="space-y-1">
+                    <h3 className="font-display text-sm font-extrabold sm:text-base">
+                      معاينة وتعديل الروابط قبل الرفع ({batchPreviewStats.total})
+                    </h3>
+                    <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
+                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-emerald-700 dark:text-emerald-400">
+                        جاهز للرفع: {batchPreviewStats.readyToUpload}
+                      </span>
+                      {batchPreviewStats.loading > 0 && (
+                        <span className="rounded-full bg-sky-500/15 px-2.5 py-0.5 text-sky-700 dark:text-sky-400">
+                          جاري الجلب: {batchPreviewStats.loading}
+                        </span>
+                      )}
+                      {batchPreviewStats.duplicates > 0 && (
+                        <span className="rounded-full bg-amber-500/20 px-2.5 py-0.5 text-amber-700 dark:text-amber-300">
+                          مكرر: {batchPreviewStats.duplicates}
+                        </span>
+                      )}
+                      {batchPreviewStats.failedOrEmpty > 0 && (
+                        <span className="rounded-full bg-rose-500/15 px-2.5 py-0.5 text-rose-600 dark:text-rose-400">
+                          فشل / بدون صور: {batchPreviewStats.failedOrEmpty}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {fetchingBatchPreviews && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          batchFetchAbortRef.current = true;
+                        }}
+                        className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-bold text-rose-600 dark:text-rose-400"
+                      >
+                        <X size={13} weight="bold" />
+                        <span>إيقاف الجلب</span>
+                      </button>
+                    )}
+                    {batchPreviewStats.duplicates > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBatchPreviewItems((prev) =>
+                            prev.filter(
+                              (it) => !it.preview?.duplicate.isDuplicate || it.allowDuplicate
+                            )
+                          )
+                        }
+                        className="h-9 cursor-pointer rounded-xl border border-amber-500/40 bg-amber-500/10 px-3 text-xs font-bold text-amber-700 dark:text-amber-300"
+                      >
+                        حذف المكرر ({batchPreviewStats.duplicates})
+                      </button>
+                    )}
+                    {batchPreviewStats.failedOrEmpty > 0 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setBatchPreviewItems((prev) =>
+                            prev.filter(
+                              (it) =>
+                                it.status === 'loading' ||
+                                (it.status === 'ready' && it.images.length > 0)
+                            )
+                          )
+                        }
+                        className="h-9 cursor-pointer rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-bold text-rose-600 dark:text-rose-400"
+                      >
+                        حذف الفاشلة ({batchPreviewStats.failedOrEmpty})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const anyCollapsed = batchPreviewItems.some(
+                          (it) => it.status === 'ready' && !it.expanded
+                        );
+                        setBatchPreviewItems((prev) =>
+                          prev.map((it) =>
+                            it.status === 'ready' ? { ...it, expanded: anyCollapsed } : it
+                          )
+                        );
+                      }}
+                      className="h-9 cursor-pointer rounded-xl border px-3 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      {batchPreviewItems.some((it) => it.status === 'ready' && !it.expanded)
+                        ? 'توسيع الكل'
+                        : 'طي الكل'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        batchFetchAbortRef.current = true;
+                        setBatchPreviewItems([]);
+                      }}
+                      className="h-9 cursor-pointer rounded-xl border px-3 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      إلغاء الكل
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleUploadAllPreviewed()}
+                      disabled={
+                        submittingPreviewAll ||
+                        fetchingBatchPreviews ||
+                        batchPreviewStats.readyToUpload === 0
+                      }
+                      className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold text-white shadow-sm disabled:opacity-50 sm:text-sm"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      <CloudArrowDown size={16} weight="bold" />
+                      <span>
+                        {submittingPreviewAll
+                          ? 'جاري الرفع...'
+                          : `رفع الكل (${batchPreviewStats.readyToUpload} ألبوم)`}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Live Preview Fetch Progress Bar */}
+                {fetchingBatchPreviews && batchPreviewStats.total > 0 && (
+                  <div className="space-y-1">
+                    <div
+                      className="tabular-nums-ar flex items-center justify-between text-[11px] font-semibold"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <span>جاري جلب بيانات الروابط...</span>
+                      <span>
+                        {batchPreviewStats.total - batchPreviewStats.loading} /{' '}
+                        {batchPreviewStats.total}
+                      </span>
+                    </div>
+                    <div
+                      className="h-2 w-full overflow-hidden rounded-full"
+                      style={{ backgroundColor: 'var(--bg-surface)' }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-300"
+                        style={{
+                          width: `${Math.max(
+                            5,
+                            Math.round(
+                              ((batchPreviewStats.total - batchPreviewStats.loading) /
+                                batchPreviewStats.total) *
+                                100
+                            )
+                          )}%`,
+                          backgroundColor: 'var(--accent)',
+                        }}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {/* Per-Link Editable Preview Cards */}
+                <div className="space-y-3">
+                  {batchPreviewItems.map((item, idx) => (
+                    <BatchPreviewCard
+                      key={item.id}
+                      item={item}
+                      index={idx}
+                      categories={categories}
+                      availablePeople={availablePeople}
+                      onChange={handlePatchBatchPreviewItem}
+                      onRemove={handleRemoveBatchPreviewItem}
+                      onRetry={(id) => void handleRetryBatchPreviewItem(id)}
+                      onUploadSingle={(id) => void handleUploadSinglePreviewCard(id)}
+                      onOpenAlbumBySlug={onOpenAlbumBySlug}
+                      onNotify={onNotify}
+                    />
+                  ))}
+                </div>
+
+                {/* Bottom Upload All Footer */}
+                {batchPreviewItems.length > 1 && (
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-3 border-t pt-3.5"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <span className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+                      جاهز للرفع: {batchPreviewStats.readyToUpload} من أصل{' '}
+                      {batchPreviewStats.total} مقال
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void handleUploadAllPreviewed()}
+                      disabled={
+                        submittingPreviewAll ||
+                        fetchingBatchPreviews ||
+                        batchPreviewStats.readyToUpload === 0
+                      }
+                      className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-xl px-6 text-xs font-extrabold text-white shadow-sm disabled:opacity-50 sm:text-sm"
+                      style={{ backgroundColor: 'var(--accent)' }}
+                    >
+                      <CloudArrowDown size={17} weight="bold" />
+                      <span>
+                        {submittingPreviewAll
+                          ? 'جاري الجدولة والرفع...'
+                          : `رفع الكل (${batchPreviewStats.readyToUpload} ألبوم)`}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
 
             {/* Batch Duplicate Results */}
             {batchChecks.length > 0 && (

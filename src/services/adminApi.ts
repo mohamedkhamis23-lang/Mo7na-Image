@@ -496,6 +496,32 @@ export const adminApi = {
         body: JSON.stringify(payload),
       }),
 
+    startBatchItems: (
+      items: {
+        source: string;
+        url: string;
+        title?: string;
+        description?: string;
+        publishedAt?: string;
+        useOriginalDate?: boolean;
+        category?: string;
+        people?: string[];
+        tags?: string[];
+        coverImageUrl?: string;
+        images?: ImportedArticleImage[];
+        featured?: boolean;
+        allowDuplicate?: boolean;
+      }[]
+    ) =>
+      adminFetch<{
+        queued: ImportJobRecord[];
+        skippedDuplicates: { url: string; duplicate: ImportDuplicateReport }[];
+        errors: { url: string; error: string }[];
+      }>('/api/admin/import/jobs', {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      }),
+
     listJobs: (limit = 100) =>
       adminFetch<{ jobs: ImportJobRecord[] }>(`/api/admin/import/jobs?limit=${limit}`),
 

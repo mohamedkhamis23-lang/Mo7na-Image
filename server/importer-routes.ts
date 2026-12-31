@@ -82,9 +82,68 @@ importerRouter.post('/check-duplicates', (req, res) => {
   });
 });
 
-// POST /api/admin/import/jobs — start single or batch import job(s)
+// POST /api/admin/import/jobs — start single, batch URLs, or pre-previewed/edited batch items
 importerRouter.post('/jobs', (req: AuthedRequest, res) => {
   const adminUsername = req.adminUser?.username || 'admin';
+
+  // Pre-previewed & edited batch items via `items: CreateImportJobInput[]`
+  if (Array.isArray(req.body?.items)) {
+    const rawItems = (req.body.items as Record<string, unknown>[]).slice(0, 200);
+    if (rawItems.length === 0) {
+      res.status(400).json({ error: 'لا توجد عناصر صالحة للرفع.' });
+      return;
+    }
+
+    const queued: ReturnType<typeof enqueueImportJob>[] = [];
+    const skippedDuplicates: { url: string; duplicate: ReturnType<typeof checkDuplicateImport> }[] =
+      [];
+    const errors: { url: string; error: string }[] = [];
+
+    for (const item of rawItems) {
+      const itemUrl = typeof item?.url === 'string' ? item.url.trim() : '';
+      try {
+        const job = enqueueImportJob(
+          {
+            source: typeof item?.source === 'string' ? item.source : 'fngml.com',
+            url: itemUrl,
+            html: typeof item?.html === 'string' ? item.html : undefined,
+            title: typeof item?.title === 'string' ? item.title : undefined,
+            description: typeof item?.description === 'string' ? item.description : undefined,
+            publishedAt: typeof item?.publishedAt === 'string' ? item.publishedAt : undefined,
+            useOriginalDate: item?.useOriginalDate !== false,
+            category: typeof item?.category === 'string' ? item.category : undefined,
+            defaultCategory:
+              typeof item?.defaultCategory === 'string' ? item.defaultCategory : undefined,
+            mapCategoryToPeople: Boolean(item?.mapCategoryToPeople),
+            people: Array.isArray(item?.people) ? (item.people as string[]) : undefined,
+            tags: Array.isArray(item?.tags) ? (item.tags as string[]) : undefined,
+            coverImageUrl:
+              typeof item?.coverImageUrl === 'string' ? item.coverImageUrl : undefined,
+            images: Array.isArray(item?.images)
+              ? (item.images as Parameters<typeof enqueueImportJob>[0]['images'])
+              : undefined,
+            featured: Boolean(item?.featured),
+            allowDuplicate: Boolean(item?.allowDuplicate),
+          },
+          adminUsername
+        );
+        queued.push(job);
+      } catch (err) {
+        if (err instanceof DuplicateImportError) {
+          skippedDuplicates.push({ url: itemUrl, duplicate: err.duplicate });
+        } else {
+          errors.push({ url: itemUrl, error: err instanceof Error ? err.message : 'خطأ غير متوقع' });
+        }
+      }
+    }
+
+    res.status(202).json({
+      queued,
+      skippedDuplicates,
+      errors,
+    });
+    return;
+  }
 
   // Batch mode via `urls: string[]`
   if (Array.isArray(req.body?.urls)) {
