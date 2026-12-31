@@ -88,6 +88,9 @@ import { Footer } from './components/Footer';
 const AdminPanel = lazy(() =>
   import('./components/admin/AdminPanel').then((m) => ({ default: m.AdminPanel }))
 );
+const AlbumEditorModal = lazy(() =>
+  import('./components/admin/AlbumEditorModal').then((m) => ({ default: m.AlbumEditorModal }))
+);
 
 const STORAGE_THEME_KEY = 'marid-theme';
 const STORAGE_FAV_ALBUMS_KEY = 'marid-fav-albums';
@@ -246,6 +249,7 @@ export default function App() {
   } | null>(null);
 
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [editingAlbum, setEditingAlbum] = useState<GalleryAlbum | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
 
   const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
@@ -1027,16 +1031,95 @@ export default function App() {
     });
   };
 
+  const syncUpdatedAlbum = useCallback(
+    (updated: GalleryAlbum) => {
+      setAlbums((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setSavedAlbums((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setActiveAlbumRelated((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      setActiveAlbumDetail((prev) => (prev && prev.id === updated.id ? updated : prev));
+      if (selectedAlbum?.id === updated.id && updated.slug !== selectedAlbumSlug) {
+        setSelectedAlbumSlug(updated.slug);
+        window.history.replaceState(null, '', albumHref(updated.slug));
+      }
+    },
+    [selectedAlbum?.id, selectedAlbumSlug]
+  );
+
+  const handleAdminEditAlbum = async (album: GalleryAlbum) => {
+    if (!isAdminLoggedIn) return;
+    const needsFullPhotos =
+      typeof album.photoCount === 'number' && album.photoCount > album.photos.length;
+    if (!needsFullPhotos) {
+      setEditingAlbum(album);
+      return;
+    }
+    try {
+      const { album: fullAlbum } = await adminApi.getAlbum(album.id);
+      setEditingAlbum(fullAlbum);
+    } catch {
+      setEditingAlbum(album);
+    }
+  };
+
+  const handleAdminToggleFeatured = async (album: GalleryAlbum) => {
+    try {
+      const { album: updated } = await adminApi.updateAlbum(album.id, {
+        featured: !album.featured,
+      });
+      syncUpdatedAlbum(updated);
+      showToast(updated.featured ? 'تم تمييز الألبوم ★' : 'تمت إزالة التمييز عن الألبوم');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تحديث حالة التمييز');
+    }
+  };
+
+  const handleAdminSetCover = async (album: GalleryAlbum, photoSrc: string) => {
+    try {
+      const { album: updated } = await adminApi.updateAlbum(album.id, {
+        coverImage: photoSrc,
+      });
+      syncUpdatedAlbum(updated);
+      showToast('تم تعيين الصورة كغلاف للألبوم');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر تعيين صورة الغلاف');
+    }
+  };
+
+  const handleAdminDeletePhoto = async (album: GalleryAlbum, photoId: string) => {
+    try {
+      const { album: updated } = await adminApi.deletePhotoFromAlbum(album.id, photoId);
+      syncUpdatedAlbum(updated);
+      showToast('تم حذف الصورة من الألبوم');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر حذف الصورة');
+    }
+  };
+
+  const handleAdminAddPhotos = async (album: GalleryAlbum, files: File[]) => {
+    if (files.length === 0) return;
+    try {
+      const { album: updated } = await adminApi.addPhotosToAlbum(album.id, files);
+      syncUpdatedAlbum(updated);
+      showToast(`تمت إضافة ${files.length} صور للألبوم بنجاح`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'تعذر رفع الصور الإضافية');
+    }
+  };
+
   const handleDeleteAlbum = async (albumId: string) => {
     try {
       await adminApi.deleteAlbum(albumId);
       setAlbums((prev) => prev.filter((a) => a.id !== albumId));
+      setSavedAlbums((prev) => prev.filter((a) => a.id !== albumId));
+      setActiveAlbumRelated((prev) => prev.filter((a) => a.id !== albumId));
       setFavoriteAlbumIds((prev) => {
         const next = new Set(prev);
         next.delete(albumId);
         return next;
       });
-      closeAlbum();
+      if (selectedAlbum?.id === albumId) {
+        closeAlbum();
+      }
       refreshSiteData();
       showToast('تم حذف الألبوم بنجاح');
     } catch (err) {
@@ -1341,6 +1424,11 @@ export default function App() {
             onToggleFollowPerson={toggleFollowPerson}
             onToggleFollowCategory={toggleFollowCategory}
             onDeleteAlbum={handleDeleteAlbum}
+            onAdminEditAlbum={handleAdminEditAlbum}
+            onAdminToggleFeatured={handleAdminToggleFeatured}
+            onAdminSetCover={handleAdminSetCover}
+            onAdminDeletePhoto={handleAdminDeletePhoto}
+            onAdminAddPhotos={handleAdminAddPhotos}
             onToggleFavoritePhoto={toggleFavoritePhoto}
             onOpenLightbox={(index, autoplay = false) => setLightboxState({ index, autoplay })}
             onSelectAlbum={openAlbum}
@@ -1576,12 +1664,16 @@ export default function App() {
                       album={album}
                       viewMode={viewMode}
                       isFavorite={favoriteAlbumIds.has(album.id)}
+                      isAdminLoggedIn={isAdminLoggedIn}
                       progressPercent={viewingProgress[album.id]?.percent}
                       onToggleFavorite={toggleFavoriteAlbum}
                       onOpenAlbum={openAlbum}
                       onSelectCategory={(cat) => handleSelectCategory(cat)}
                       onSelectTag={(tag) => handleSelectTag(tag)}
                       onSelectPerson={(name) => handleSelectPerson(name)}
+                      onAdminEditAlbum={handleAdminEditAlbum}
+                      onAdminToggleFeatured={handleAdminToggleFeatured}
+                      onAdminDeleteAlbum={(a) => handleDeleteAlbum(a.id)}
                     />
                   ))}
                 </section>
@@ -1687,8 +1779,11 @@ export default function App() {
           nextAlbum={relatedAlbums[0] ?? null}
           initialIndex={lightboxState.index}
           initialAutoplay={lightboxState.autoplay}
+          isAdminLoggedIn={isAdminLoggedIn}
           favoritePhotoIds={favoritePhotoIds}
           onToggleFavoritePhoto={toggleFavoritePhoto}
+          onAdminSetCover={handleAdminSetCover}
+          onAdminDeletePhoto={handleAdminDeletePhoto}
           onPhotoChange={handleLightboxPhotoChange}
           onOpenNextAlbum={(nextAlbum) => {
             openAlbum(nextAlbum, 0);
@@ -1728,6 +1823,24 @@ export default function App() {
           onClose={() => setUploadOpen(false)}
           onCreateAlbum={handleCreateAlbum}
         />
+      )}
+
+      {/* Admin-Only Inline Edit Album Modal (accessible directly while viewing any album) */}
+      {editingAlbum && isAdminLoggedIn && (
+        <Suspense fallback={null}>
+          <AlbumEditorModal
+            album={editingAlbum}
+            categories={categories}
+            existingPeople={people.map((p) => p.name)}
+            onClose={() => setEditingAlbum(null)}
+            onSaved={(updated) => {
+              syncUpdatedAlbum(updated);
+              setEditingAlbum(null);
+              refreshSiteData();
+            }}
+            onNotify={showToast}
+          />
+        </Suspense>
       )}
 
       {/* Accessible Live Toast */}

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
@@ -24,6 +24,11 @@ import {
   ChatCircleText,
   PaperPlaneTilt,
   Clock,
+  PencilSimple,
+  Star,
+  UploadSimple,
+  ShieldCheck,
+  SpinnerGap,
 } from '@phosphor-icons/react';
 import type {
   AlbumComment,
@@ -73,6 +78,11 @@ interface AlbumDetailViewProps {
   onToggleFollowPerson: (personName: string) => void;
   onToggleFollowCategory: (catName: string) => void;
   onDeleteAlbum?: (albumId: string) => void;
+  onAdminEditAlbum?: (album: GalleryAlbum) => void;
+  onAdminToggleFeatured?: (album: GalleryAlbum) => Promise<void> | void;
+  onAdminSetCover?: (album: GalleryAlbum, photoSrc: string) => Promise<void> | void;
+  onAdminDeletePhoto?: (album: GalleryAlbum, photoId: string) => Promise<void> | void;
+  onAdminAddPhotos?: (album: GalleryAlbum, files: File[]) => Promise<void> | void;
   onToggleFavoritePhoto: (photoId: string) => void;
   onOpenLightbox: (index: number, autoplay?: boolean) => void;
   onSelectAlbum: (album: GalleryAlbum) => void;
@@ -105,6 +115,11 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   onToggleFollowPerson,
   onToggleFollowCategory,
   onDeleteAlbum,
+  onAdminEditAlbum,
+  onAdminToggleFeatured,
+  onAdminSetCover,
+  onAdminDeletePhoto,
+  onAdminAddPhotos,
   onToggleFavoritePhoto,
   onOpenLightbox,
   onSelectAlbum,
@@ -122,6 +137,21 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
   const [commentAuthor, setCommentAuthor] = useState('');
   const [commentText, setCommentText] = useState('');
   const [postingComment, setPostingComment] = useState(false);
+  const [uploadingPhotos, setUploadingPhotos] = useState(false);
+  const [busyPhotoId, setBusyPhotoId] = useState<string | null>(null);
+  const [togglingFeatured, setTogglingFeatured] = useState(false);
+  const adminUploadRef = useRef<HTMLInputElement>(null);
+
+  const handleAdminUploadFiles = async (fileList: FileList | null) => {
+    if (!fileList || fileList.length === 0 || !onAdminAddPhotos) return;
+    setUploadingPhotos(true);
+    try {
+      await onAdminAddPhotos(album, Array.from(fileList));
+    } finally {
+      setUploadingPhotos(false);
+      if (adminUploadRef.current) adminUploadRef.current.value = '';
+    }
+  };
 
   useEffect(() => {
     setReactions(initialReactions ?? DEFAULT_REACTIONS);
@@ -455,23 +485,133 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
               {copied ? <Check size={17} weight="bold" /> : <ShareNetwork size={17} weight="bold" />}
               <span>{copied ? 'تم النسخ' : 'مشاركة'}</span>
             </button>
-
-            {isAdminLoggedIn && onDeleteAlbum && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm(`هل أنت متأكد من حذف ألبوم «${album.title}» نهائياً؟`)) {
-                    onDeleteAlbum(album.id);
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm font-bold text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-400"
-              >
-                <Trash size={17} weight="bold" />
-                <span>حذف</span>
-              </button>
-            )}
           </div>
         </div>
+
+        {/* Dedicated Admin Management Bar (visible ONLY to logged-in Admin) */}
+        {isAdminLoggedIn && (
+          <div
+            className="mt-5 flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-3.5"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--accent)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold">
+              <span
+                className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-white"
+                style={{ backgroundColor: 'var(--accent)' }}
+              >
+                <ShieldCheck size={14} weight="fill" aria-hidden="true" />
+                <span>أدوات الإدارة</span>
+              </span>
+              <span
+                className="hidden max-w-[260px] truncate rounded-lg border px-2.5 py-1 font-mono text-[11px] sm:inline-block"
+                dir="ltr"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+                title={album.slug}
+              >
+                /{album.slug}
+              </span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {onAdminEditAlbum && (
+                <button
+                  type="button"
+                  onClick={() => onAdminEditAlbum(album)}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-3.5 text-xs font-bold text-white transition-opacity hover:opacity-95"
+                  style={{ backgroundColor: 'var(--accent)' }}
+                >
+                  <PencilSimple size={15} weight="bold" />
+                  <span>تعديل الألبوم</span>
+                </button>
+              )}
+
+              {onAdminToggleFeatured && (
+                <button
+                  type="button"
+                  disabled={togglingFeatured}
+                  onClick={async () => {
+                    setTogglingFeatured(true);
+                    try {
+                      await onAdminToggleFeatured(album);
+                    } finally {
+                      setTogglingFeatured(false);
+                    }
+                  }}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors disabled:opacity-50"
+                  style={{
+                    backgroundColor: album.featured
+                      ? 'rgba(245, 158, 11, 0.14)'
+                      : 'var(--bg-surface)',
+                    borderColor: album.featured
+                      ? 'rgb(245, 158, 11)'
+                      : 'var(--border-subtle)',
+                    color: album.featured ? 'rgb(217, 119, 6)' : 'var(--text-primary)',
+                  }}
+                  aria-pressed={Boolean(album.featured)}
+                >
+                  <Star
+                    size={15}
+                    weight={album.featured ? 'fill' : 'bold'}
+                    className={album.featured ? 'text-amber-500' : ''}
+                  />
+                  <span>{album.featured ? 'ألبوم مميز' : 'تمييز'}</span>
+                </button>
+              )}
+
+              {onAdminAddPhotos && (
+                <>
+                  <button
+                    type="button"
+                    disabled={uploadingPhotos}
+                    onClick={() => adminUploadRef.current?.click()}
+                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border px-3 text-xs font-bold transition-colors hover:border-[var(--accent)] disabled:opacity-50"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    {uploadingPhotos ? (
+                      <SpinnerGap size={15} className="animate-spin" />
+                    ) : (
+                      <UploadSimple size={15} weight="bold" />
+                    )}
+                    <span>{uploadingPhotos ? 'جاري الرفع...' : 'إضافة صور'}</span>
+                  </button>
+                  <input
+                    ref={adminUploadRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => handleAdminUploadFiles(e.target.files)}
+                  />
+                </>
+              )}
+
+              {onDeleteAlbum && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (window.confirm(`هل أنت متأكد من حذف ألبوم «${album.title}» نهائياً؟`)) {
+                      onDeleteAlbum(album.id);
+                    }
+                  }}
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/10 px-3 text-xs font-bold text-rose-600 transition-colors hover:bg-rose-500/20 dark:text-rose-400"
+                >
+                  <Trash size={15} weight="bold" />
+                  <span>حذف الألبوم</span>
+                </button>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* People / Models (with Follow Bell) & Tags Rows */}
         {(album.people.length > 0 || album.tags.length > 0) && (
@@ -680,18 +820,93 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                       </div>
                     </div>
 
-                    {photo.location && (
-                      <p className="inline-flex items-center gap-1 text-[11px] text-white/90">
-                        <MapPin size={11} weight="fill" aria-hidden="true" />
-                        <span>{photo.location}</span>
-                      </p>
-                    )}
+                    <div className="flex flex-col gap-1.5">
+                      {photo.location && (
+                        <p className="inline-flex items-center gap-1 text-[11px] text-white/90">
+                          <MapPin size={11} weight="fill" aria-hidden="true" />
+                          <span>{photo.location}</span>
+                        </p>
+                      )}
+
+                      {isAdminLoggedIn && (onAdminSetCover || onAdminDeletePhoto) && (
+                        <div className="flex items-center justify-between gap-1.5">
+                          {onAdminSetCover && (
+                            <button
+                              type="button"
+                              disabled={album.coverImage === photo.src || busyPhotoId === photo.id}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                setBusyPhotoId(photo.id);
+                                try {
+                                  await onAdminSetCover(album, photo.src);
+                                } finally {
+                                  setBusyPhotoId(null);
+                                }
+                              }}
+                              className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-lg px-2 text-[11px] font-bold text-white backdrop-blur-xs transition-colors disabled:cursor-default"
+                              style={{
+                                backgroundColor:
+                                  album.coverImage === photo.src
+                                    ? 'rgba(16, 185, 129, 0.9)'
+                                    : 'rgba(0, 0, 0, 0.7)',
+                              }}
+                              title={
+                                album.coverImage === photo.src
+                                  ? 'هذه الصورة هي الغلاف الحالي'
+                                  : 'تعيين كصورة الغلاف'
+                              }
+                            >
+                              {album.coverImage === photo.src ? (
+                                <>
+                                  <Check size={12} weight="bold" />
+                                  <span>الغلاف</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Star size={12} weight="bold" />
+                                  <span>غلاف</span>
+                                </>
+                              )}
+                            </button>
+                          )}
+
+                          {onAdminDeletePhoto && album.photos.length > 1 && (
+                            <button
+                              type="button"
+                              disabled={busyPhotoId === photo.id}
+                              onClick={async (e) => {
+                                e.stopPropagation();
+                                if (!window.confirm('حذف هذه الصورة من الألبوم نهائياً؟')) return;
+                                setBusyPhotoId(photo.id);
+                                try {
+                                  await onAdminDeletePhoto(album, photo.id);
+                                } finally {
+                                  setBusyPhotoId(null);
+                                }
+                              }}
+                              className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-lg bg-rose-600/85 text-white backdrop-blur-xs transition-colors hover:bg-rose-600 disabled:opacity-50"
+                              aria-label="حذف الصورة من الألبوم"
+                              title="حذف الصورة من الألبوم"
+                            >
+                              <Trash size={13} weight="bold" />
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   </div>
 
-                  {/* Subtle Always-Visible Index Pill */}
-                  <span className="tabular-nums-ar pointer-events-none absolute right-2 top-2 rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs group-hover:opacity-0">
-                    {index + 1}
-                  </span>
+                  {/* Subtle Always-Visible Index / Cover Pill */}
+                  <div className="pointer-events-none absolute right-2 top-2 flex items-center gap-1 group-hover:opacity-0">
+                    <span className="tabular-nums-ar rounded-md bg-black/50 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                      {index + 1}
+                    </span>
+                    {isAdminLoggedIn && album.coverImage === photo.src && (
+                      <span className="rounded-md bg-emerald-600/90 px-1.5 py-0.5 text-[10px] font-bold text-white backdrop-blur-xs">
+                        الغلاف
+                      </span>
+                    )}
+                  </div>
 
                   {/* Center Zoom Cue */}
                   <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
@@ -868,11 +1083,15 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 album={rel}
                 viewMode="grid-dense"
                 isFavorite={favoriteAlbumIds.has(rel.id)}
+                isAdminLoggedIn={isAdminLoggedIn}
                 onToggleFavorite={onToggleFavoriteAlbum}
                 onOpenAlbum={onSelectAlbum}
                 onSelectCategory={onSelectCategory}
                 onSelectTag={onSelectTag}
                 onSelectPerson={onSelectPerson}
+                onAdminEditAlbum={onAdminEditAlbum}
+                onAdminToggleFeatured={onAdminToggleFeatured}
+                onAdminDeleteAlbum={onDeleteAlbum ? (a) => onDeleteAlbum(a.id) : undefined}
               />
             ))}
           </div>

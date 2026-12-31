@@ -15,6 +15,9 @@ import {
   ArrowCounterClockwise,
   Sparkle,
   Images,
+  Star,
+  Check,
+  Trash,
 } from '@phosphor-icons/react';
 import { GalleryAlbum } from '../types';
 import { resolveAssetUrl } from '../utils/paths';
@@ -24,8 +27,11 @@ interface LightboxProps {
   nextAlbum?: GalleryAlbum | null;
   initialIndex: number;
   initialAutoplay?: boolean;
+  isAdminLoggedIn?: boolean;
   favoritePhotoIds: Set<string>;
   onToggleFavoritePhoto: (photoId: string) => void;
+  onAdminSetCover?: (album: GalleryAlbum, photoSrc: string) => Promise<void> | void;
+  onAdminDeletePhoto?: (album: GalleryAlbum, photoId: string) => Promise<void> | void;
   onPhotoChange?: (album: GalleryAlbum, photoIndex: number) => void;
   onOpenNextAlbum?: (nextAlbum: GalleryAlbum) => void;
   onClose: () => void;
@@ -39,8 +45,11 @@ export const Lightbox: React.FC<LightboxProps> = ({
   nextAlbum = null,
   initialIndex,
   initialAutoplay = false,
+  isAdminLoggedIn = false,
   favoritePhotoIds,
   onToggleFavoritePhoto,
+  onAdminSetCover,
+  onAdminDeletePhoto,
   onPhotoChange,
   onOpenNextAlbum,
   onClose,
@@ -284,6 +293,48 @@ export const Lightbox: React.FC<LightboxProps> = ({
               className={isFav ? 'text-rose-400' : 'text-white'}
             />
           </button>
+
+          {isAdminLoggedIn && onAdminSetCover && (
+            <button
+              type="button"
+              disabled={album.coverImage === current.src}
+              onClick={() => onAdminSetCover(album, current.src)}
+              className="flex h-9 cursor-pointer items-center gap-1.5 rounded-xl px-2.5 text-xs font-bold transition-colors disabled:cursor-default"
+              style={{
+                backgroundColor:
+                  album.coverImage === current.src
+                    ? 'rgba(16, 185, 129, 0.35)'
+                    : 'rgba(255, 255, 255, 0.12)',
+              }}
+              aria-label="تعيين كصورة الغلاف"
+              title={album.coverImage === current.src ? 'الغلاف الحالي' : 'تعيين كصورة الغلاف'}
+            >
+              {album.coverImage === current.src ? (
+                <Check size={16} weight="bold" className="text-emerald-300" />
+              ) : (
+                <Star size={16} weight="bold" className="text-amber-300" />
+              )}
+              <span className="hidden md:inline">
+                {album.coverImage === current.src ? 'الغلاف' : 'تعيين كغلاف'}
+              </span>
+            </button>
+          )}
+
+          {isAdminLoggedIn && onAdminDeletePhoto && photos.length > 1 && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!window.confirm('حذف هذه الصورة من الألبوم نهائياً؟')) return;
+                await onAdminDeletePhoto(album, current.id);
+                setIndex((prev) => Math.min(prev, Math.max(0, photos.length - 2)));
+              }}
+              className="flex h-9 w-9 cursor-pointer items-center justify-center rounded-xl bg-rose-500/25 text-rose-200 transition-colors hover:bg-rose-600 hover:text-white"
+              aria-label="حذف الصورة"
+              title="حذف الصورة من الألبوم"
+            >
+              <Trash size={17} weight="bold" />
+            </button>
+          )}
 
           <button
             type="button"

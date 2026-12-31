@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Images, Heart, ThumbsUp, Eye, User } from '@phosphor-icons/react';
+import { Images, Heart, ThumbsUp, Eye, User, PencilSimple, Star, Trash } from '@phosphor-icons/react';
 import { GalleryAlbum, ViewMode } from '../types';
 import { formatCompactNumber } from '../utils/format';
 import {
@@ -15,24 +15,32 @@ interface AlbumCardProps {
   album: GalleryAlbum;
   viewMode: ViewMode;
   isFavorite: boolean;
+  isAdminLoggedIn?: boolean;
   progressPercent?: number;
   onToggleFavorite: (albumId: string) => void;
   onOpenAlbum: (album: GalleryAlbum) => void;
   onSelectCategory?: (category: string) => void;
   onSelectTag: (tag: string) => void;
   onSelectPerson: (personName: string) => void;
+  onAdminEditAlbum?: (album: GalleryAlbum) => void;
+  onAdminToggleFeatured?: (album: GalleryAlbum) => void;
+  onAdminDeleteAlbum?: (album: GalleryAlbum) => void;
 }
 
 export const AlbumCard: React.FC<AlbumCardProps> = ({
   album,
   viewMode,
   isFavorite,
+  isAdminLoggedIn = false,
   progressPercent,
   onToggleFavorite,
   onOpenAlbum,
   onSelectCategory,
   onSelectTag,
   onSelectPerson,
+  onAdminEditAlbum,
+  onAdminToggleFeatured,
+  onAdminDeleteAlbum,
 }) => {
   const [previewIdx, setPreviewIdx] = useState(0);
   const [isHovering, setIsHovering] = useState(false);
@@ -108,23 +116,78 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
           <span className="tabular-nums-ar">{album.photoCount ?? album.photos.length} صورة</span>
         </div>
 
-        {/* Top-Left: Favorite Toggle */}
-        <button
-          type="button"
-          onClick={(e) => {
-            e.stopPropagation();
-            onToggleFavorite(album.id);
-          }}
-          className="absolute left-2.5 top-2.5 flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform duration-150 hover:scale-110 hover:bg-black/75"
-          aria-label={isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
-          aria-pressed={isFavorite}
-        >
-          <Heart
-            size={16}
-            weight={isFavorite ? 'fill' : 'bold'}
-            className={isFavorite ? 'text-rose-400' : 'text-white'}
-          />
-        </button>
+        {/* Top-Left: Favorite Toggle + Quick Admin Actions */}
+        <div className="absolute left-2.5 top-2.5 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              onToggleFavorite(album.id);
+            }}
+            className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform duration-150 hover:scale-110 hover:bg-black/75"
+            aria-label={isFavorite ? 'إزالة من المفضلة' : 'إضافة إلى المفضلة'}
+            aria-pressed={isFavorite}
+          >
+            <Heart
+              size={16}
+              weight={isFavorite ? 'fill' : 'bold'}
+              className={isFavorite ? 'text-rose-400' : 'text-white'}
+            />
+          </button>
+
+          {isAdminLoggedIn && (onAdminEditAlbum || onAdminToggleFeatured || onAdminDeleteAlbum) && (
+            <div className="flex items-center gap-1 rounded-full bg-black/70 p-0.5 backdrop-blur-sm opacity-100 transition-opacity sm:opacity-0 sm:focus-within:opacity-100 sm:group-hover:opacity-100">
+              {onAdminEditAlbum && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAdminEditAlbum(album);
+                  }}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+                  aria-label="تعديل الألبوم"
+                  title="تعديل الألبوم"
+                >
+                  <PencilSimple size={14} weight="bold" />
+                </button>
+              )}
+              {onAdminToggleFeatured && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onAdminToggleFeatured(album);
+                  }}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-white transition-colors hover:bg-white/20"
+                  aria-label={album.featured ? 'إزالة التمييز' : 'تمييز الألبوم'}
+                  title={album.featured ? 'إزالة التمييز' : 'تمييز الألبوم'}
+                >
+                  <Star
+                    size={14}
+                    weight={album.featured ? 'fill' : 'bold'}
+                    className={album.featured ? 'text-amber-400' : 'text-white'}
+                  />
+                </button>
+              )}
+              {onAdminDeleteAlbum && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (window.confirm(`هل أنت متأكد من حذف ألبوم «${album.title}» نهائياً؟`)) {
+                      onAdminDeleteAlbum(album);
+                    }
+                  }}
+                  className="flex h-7 w-7 cursor-pointer items-center justify-center rounded-full text-rose-300 transition-colors hover:bg-rose-600 hover:text-white"
+                  aria-label="حذف الألبوم"
+                  title="حذف الألبوم"
+                >
+                  <Trash size={14} weight="bold" />
+                </button>
+              )}
+            </div>
+          )}
+        </div>
 
         {/* Bottom Overlay Stats & Quick Scrub Preview Bars */}
         <div className="absolute inset-x-2.5 bottom-2.5 flex flex-col gap-2">
