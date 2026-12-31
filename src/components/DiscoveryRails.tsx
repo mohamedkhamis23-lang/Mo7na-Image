@@ -24,7 +24,13 @@ import type {
 } from '../types';
 import { formatScheduledCountdown } from '../utils/engagement';
 import { formatCompactNumber } from '../utils/format';
-import { resolveAssetUrl } from '../utils/paths';
+import {
+  albumHref,
+  categoryHref,
+  isPlainLeftClick,
+  personHref,
+  resolveAssetUrl,
+} from '../utils/paths';
 
 export interface FollowUpdateAlert {
   item: FollowUpdateItem;
@@ -60,9 +66,14 @@ const CompactRailCard: React.FC<{
   badge?: string | null;
   onOpen: (album: GalleryAlbum) => void;
 }> = ({ album, rank, badge, onOpen }) => (
-  <button
-    type="button"
-    onClick={() => onOpen(album)}
+  <a
+    href={albumHref(album.slug)}
+    onClick={(e) => {
+      if (isPlainLeftClick(e)) {
+        e.preventDefault();
+        onOpen(album);
+      }
+    }}
     className="surface-card group flex w-[186px] shrink-0 snap-start cursor-pointer flex-col overflow-hidden rounded-2xl text-right active:scale-[0.98] sm:w-[232px]"
   >
     <div className="relative aspect-[4/5] w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800">
@@ -126,7 +137,7 @@ const CompactRailCard: React.FC<{
         </p>
       )}
     </div>
-  </button>
+  </a>
 );
 
 export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
@@ -228,41 +239,51 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
           </div>
 
           <div className="mt-3 flex flex-wrap gap-2">
-            {updateAlerts.slice(0, 5).map((alert) => (
-              <button
-                key={`${alert.item.kind}-${alert.item.name}`}
-                type="button"
-                onClick={() => {
-                  if (alert.item.latestAlbum) {
-                    onOpenAlbumBySlug(alert.item.latestAlbum.slug);
-                  } else if (alert.item.kind === 'person') {
-                    onSelectPerson(alert.item.name);
-                  } else {
-                    onSelectCategory(alert.item.name);
-                  }
-                }}
-                className="inline-flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-bold transition-opacity hover:opacity-90"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-strong)',
-                  color: 'var(--text-primary)',
-                }}
-              >
-                <span className="max-w-[180px] truncate">{alert.item.name}</span>
-                <span
-                  className="tabular-nums-ar rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white"
-                  style={{ backgroundColor: 'var(--accent)' }}
+            {updateAlerts.slice(0, 5).map((alert) => {
+              const targetHref = alert.item.latestAlbum
+                ? albumHref(alert.item.latestAlbum.slug)
+                : alert.item.kind === 'person'
+                  ? personHref(alert.item.name)
+                  : categoryHref(alert.item.name);
+              return (
+                <a
+                  key={`${alert.item.kind}-${alert.item.name}`}
+                  href={targetHref}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      if (alert.item.latestAlbum) {
+                        onOpenAlbumBySlug(alert.item.latestAlbum.slug);
+                      } else if (alert.item.kind === 'person') {
+                        onSelectPerson(alert.item.name);
+                      } else {
+                        onSelectCategory(alert.item.name);
+                      }
+                    }
+                  }}
+                  className="inline-flex cursor-pointer items-center gap-2 rounded-full border px-3.5 py-2 text-xs font-bold transition-opacity hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-strong)',
+                    color: 'var(--text-primary)',
+                  }}
                 >
-                  +{alert.newAlbumsCount} جديد
-                </span>
-                <ArrowLeft
-                  size={13}
-                  weight="bold"
-                  style={{ color: 'var(--accent-text)' }}
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
+                  <span className="max-w-[180px] truncate">{alert.item.name}</span>
+                  <span
+                    className="tabular-nums-ar rounded-full px-2 py-0.5 text-[11px] font-extrabold text-white"
+                    style={{ backgroundColor: 'var(--accent)' }}
+                  >
+                    +{alert.newAlbumsCount} جديد
+                  </span>
+                  <ArrowLeft
+                    size={13}
+                    weight="bold"
+                    style={{ color: 'var(--accent-text)' }}
+                    aria-hidden="true"
+                  />
+                </a>
+              );
+            })}
           </div>
         </section>
       )}
@@ -413,9 +434,14 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
         >
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:gap-5">
             {/* Mini 3-photo collage preview */}
-            <button
-              type="button"
-              onClick={() => onOpenAlbum(discover.albumOfTheDay!)}
+            <a
+              href={albumHref(discover.albumOfTheDay.slug)}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onOpenAlbum(discover.albumOfTheDay!);
+                }
+              }}
               aria-label={`افتح ألبوم اليوم: ${discover.albumOfTheDay.title}`}
               className="grid h-44 w-full shrink-0 cursor-pointer grid-cols-3 gap-1.5 overflow-hidden rounded-2xl sm:h-40 sm:w-64"
             >
@@ -441,7 +467,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
                   );
                 })}
               </div>
-            </button>
+            </a>
 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
@@ -474,20 +500,30 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
               )}
 
               <div className="mt-3 flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => onOpenAlbum(discover.albumOfTheDay!)}
+                <a
+                  href={albumHref(discover.albumOfTheDay.slug)}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      onOpenAlbum(discover.albumOfTheDay!);
+                    }
+                  }}
                   className="inline-flex min-h-[40px] cursor-pointer items-center gap-1.5 rounded-full px-5 py-2 text-xs font-extrabold text-white transition-opacity hover:opacity-95 active:scale-95"
                   style={{ backgroundColor: 'var(--accent)' }}
                 >
                   <span>استعرض الألبوم الآن</span>
                   <ArrowLeft size={14} weight="bold" aria-hidden="true" />
-                </button>
+                </a>
                 {discover.albumOfTheDay.people.slice(0, 2).map((p) => (
-                  <button
+                  <a
                     key={p}
-                    type="button"
-                    onClick={() => onSelectPerson(p)}
+                    href={personHref(p)}
+                    onClick={(e) => {
+                      if (isPlainLeftClick(e)) {
+                        e.preventDefault();
+                        onSelectPerson(p);
+                      }
+                    }}
                     className="inline-flex min-h-[38px] cursor-pointer items-center gap-1 rounded-full border px-3 py-1.5 text-xs font-bold transition-colors hover:border-[var(--accent)]"
                     style={{
                       backgroundColor: 'var(--bg-surface-muted)',
@@ -496,7 +532,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
                   >
                     <User size={12} weight="bold" />
                     <span>{p}</span>
-                  </button>
+                  </a>
                 ))}
               </div>
             </div>
@@ -616,10 +652,15 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
           </div>
           <div className="no-scrollbar -mx-3 flex snap-x snap-mandatory gap-2.5 overflow-x-auto px-3 pb-1 sm:mx-0 sm:px-0">
             {discover.popularPeople.map((person) => (
-              <button
+              <a
                 key={person.id}
-                type="button"
-                onClick={() => onSelectPerson(person.name)}
+                href={personHref(person.name)}
+                onClick={(e) => {
+                  if (isPlainLeftClick(e)) {
+                    e.preventDefault();
+                    onSelectPerson(person.name);
+                  }
+                }}
                 className="surface-card group flex shrink-0 snap-start cursor-pointer items-center gap-2.5 rounded-2xl py-2 pl-4 pr-2.5 text-right active:scale-95"
               >
                 {person.avatar ? (
@@ -645,7 +686,7 @@ export const DiscoveryRails: React.FC<DiscoveryRailsProps> = ({
                     {person.albumCount} ألبوم • {person.photoCount} صورة
                   </p>
                 </div>
-              </button>
+              </a>
             ))}
           </div>
         </section>

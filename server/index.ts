@@ -460,9 +460,9 @@ function buildCoreRouter(): Router {
         return;
       }
       const rawHtml = fs.readFileSync(indexPath, 'utf8');
-      const rendered = renderSeoHtml(req, rawHtml);
+      const { html: rendered, status } = renderSeoHtml(req, rawHtml);
       res.setHeader('Cache-Control', 'no-cache');
-      res.type('text/html; charset=utf-8').send(rendered);
+      res.status(status).type('text/html; charset=utf-8').send(rendered);
     });
   }
 

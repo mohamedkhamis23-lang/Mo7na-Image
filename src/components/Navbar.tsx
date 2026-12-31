@@ -17,7 +17,17 @@ import {
 } from '@phosphor-icons/react';
 import { ActiveTab, GalleryAlbum } from '../types';
 import { fetchAlbums } from '../services/api';
-import { resolveAssetUrl } from '../utils/paths';
+import {
+  adminHref,
+  albumHref,
+  categoriesHref,
+  favoritesHref,
+  homeHref,
+  isPlainLeftClick,
+  peopleHref,
+  resolveAssetUrl,
+  tagHref,
+} from '../utils/paths';
 
 interface NavbarProps {
   siteName?: string;
@@ -134,16 +144,18 @@ export const Navbar: React.FC<NavbarProps> = ({
 
   const navItems: {
     id: ActiveTab;
+    href: string;
     label: string;
     icon: React.ReactNode;
     badge?: number;
     alert?: boolean;
   }[] = [
-    { id: 'discover', label: 'استكشاف', icon: <Compass size={18} weight="duotone" /> },
-    { id: 'categories', label: 'التصنيفات', icon: <SquaresFour size={18} weight="duotone" /> },
-    { id: 'people', label: 'الشخصيات', icon: <Users size={18} weight="duotone" /> },
+    { id: 'discover', href: homeHref(), label: 'استكشاف', icon: <Compass size={18} weight="duotone" /> },
+    { id: 'categories', href: categoriesHref(), label: 'التصنيفات', icon: <SquaresFour size={18} weight="duotone" /> },
+    { id: 'people', href: peopleHref(), label: 'الشخصيات', icon: <Users size={18} weight="duotone" /> },
     {
       id: 'favorites',
+      href: favoritesHref(),
       label: 'مجموعتي',
       icon: <Heart size={18} weight={activeTab === 'favorites' ? 'fill' : 'duotone'} />,
       badge: favoritesCount > 0 ? favoritesCount : undefined,
@@ -162,9 +174,14 @@ export const Navbar: React.FC<NavbarProps> = ({
       <div className="mx-auto max-w-[1600px] px-3 sm:px-5 lg:px-8">
         <div className="flex h-16 items-center justify-between gap-3">
           {/* Brand Logo */}
-          <button
-            type="button"
-            onClick={onResetHome}
+          <a
+            href={homeHref()}
+            onClick={(e) => {
+              if (isPlainLeftClick(e)) {
+                e.preventDefault();
+                onResetHome();
+              }
+            }}
             className="group flex shrink-0 cursor-pointer items-center gap-2.5 rounded-xl py-1 focus-visible:outline-2 focus-visible:outline-offset-2"
             style={{ outlineColor: 'var(--accent)' }}
             aria-label={`${siteName} - الصفحة الرئيسية`}
@@ -186,17 +203,23 @@ export const Navbar: React.FC<NavbarProps> = ({
                 {siteTagline}
               </span>
             </div>
-          </button>
+          </a>
 
           {/* Desktop Navigation */}
           <nav className="hidden items-center gap-1 lg:flex" aria-label="التنقل الرئيسي">
             {navItems.map((item) => {
               const isActive = activeTab === item.id;
               return (
-                <button
+                <a
                   key={item.id}
-                  type="button"
-                  onClick={() => onTabChange(item.id)}
+                  href={item.href}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      onTabChange(item.id);
+                    }
+                  }}
+                  aria-current={isActive ? 'page' : undefined}
                   className="relative flex cursor-pointer items-center gap-2 rounded-xl px-3.5 py-2 text-sm font-semibold transition-all duration-150"
                   style={{
                     backgroundColor: isActive ? 'var(--accent-soft)' : 'transparent',
@@ -219,7 +242,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                       title="توجد ألبومات جديدة لمتابَعاتك"
                     />
                   )}
-                </button>
+                </a>
               );
             })}
           </nav>
@@ -299,28 +322,31 @@ export const Navbar: React.FC<NavbarProps> = ({
                         نتائج سريعة ({suggestions.length})
                       </p>
                       {suggestions.map((album) => (
-                        <button
+                        <a
                           key={album.id}
-                          type="button"
-                          onClick={() => {
-                            onSelectAlbum(album);
-                            setSearchFocused(false);
+                          href={albumHref(album.slug)}
+                          onClick={(e) => {
+                            if (isPlainLeftClick(e)) {
+                              e.preventDefault();
+                              onSelectAlbum(album);
+                              setSearchFocused(false);
+                            }
                           }}
                           className="flex w-full cursor-pointer items-center gap-3 rounded-xl p-2 text-right transition-colors hover:bg-black/5 dark:hover:bg-white/5"
                         >
                           <img
                             src={resolveAssetUrl(album.coverImage)}
-                            alt=""
+                            alt={album.title}
                             className="h-11 w-11 shrink-0 rounded-lg object-cover"
                           />
                           <div className="min-w-0 flex-1">
                             <p className="truncate text-sm font-semibold">{album.title}</p>
                             <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
-                              {album.category} • {album.photos.length} صورة
+                              {album.category} • {album.photoCount ?? album.photos.length} صورة
                               {album.people.length > 0 ? ` • ${album.people.join('، ')}` : ''}
                             </p>
                           </div>
-                        </button>
+                        </a>
                       ))}
                     </div>
                   ) : (
@@ -346,12 +372,15 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
                     <div className="flex flex-wrap gap-1.5">
                       {popularTags.slice(0, 10).map((tag) => (
-                        <button
+                        <a
                           key={tag}
-                          type="button"
-                          onClick={() => {
-                            onSelectTag(tag);
-                            setSearchFocused(false);
+                          href={tagHref(tag)}
+                          onClick={(e) => {
+                            if (isPlainLeftClick(e)) {
+                              e.preventDefault();
+                              onSelectTag(tag);
+                              setSearchFocused(false);
+                            }
                           }}
                           className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
                           style={{
@@ -361,7 +390,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                           }}
                         >
                           #{tag}
-                        </button>
+                        </a>
                       ))}
                     </div>
                   </div>
@@ -417,9 +446,14 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
 
             {isAdminLoggedIn && (
-              <button
-                type="button"
-                onClick={onOpenAdmin}
+              <a
+                href={adminHref()}
+                onClick={(e) => {
+                  if (isPlainLeftClick(e)) {
+                    e.preventDefault();
+                    onOpenAdmin();
+                  }
+                }}
                 className="flex h-10 cursor-pointer items-center gap-1.5 rounded-xl border px-2.5 text-xs font-bold transition-colors hover:border-[var(--accent)] sm:px-3"
                 style={{
                   backgroundColor: 'var(--accent-soft)',
@@ -431,7 +465,7 @@ export const Navbar: React.FC<NavbarProps> = ({
               >
                 <ShieldCheck size={18} weight={activeTab === 'admin' ? 'fill' : 'duotone'} />
                 <span className="hidden md:inline">الإدارة</span>
-              </button>
+              </a>
             )}
 
             <button
@@ -463,10 +497,16 @@ export const Navbar: React.FC<NavbarProps> = ({
           {navItems.map((item) => {
             const isActive = activeTab === item.id;
             return (
-              <button
+              <a
                 key={item.id}
-                type="button"
-                onClick={() => onTabChange(item.id)}
+                href={item.href}
+                onClick={(e) => {
+                  if (isPlainLeftClick(e)) {
+                    e.preventDefault();
+                    onTabChange(item.id);
+                  }
+                }}
+                aria-current={isActive ? 'page' : undefined}
                 className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold transition-colors"
                 style={{
                   backgroundColor: isActive ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -483,7 +523,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     {item.badge}
                   </span>
                 )}
-              </button>
+              </a>
             );
           })}
         </nav>

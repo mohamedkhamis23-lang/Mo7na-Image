@@ -39,7 +39,15 @@ import {
 } from '../services/api';
 import { REACTION_META } from '../utils/engagement';
 import { formatArabicDate, formatCompactNumber } from '../utils/format';
-import { resolveAssetUrl } from '../utils/paths';
+import {
+  albumHref,
+  categoryHref,
+  homeHref,
+  isPlainLeftClick,
+  personHref,
+  resolveAssetUrl,
+  tagHref,
+} from '../utils/paths';
 import { AlbumCard } from './AlbumCard';
 import { NativeBannerAd } from './NativeBannerAd';
 
@@ -210,10 +218,18 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
     <div className="space-y-8 pb-16">
       {/* Top Breadcrumb & Back Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
-          <button
-            type="button"
-            onClick={onBack}
+        <nav
+          aria-label="مسار التنقل"
+          className="flex flex-wrap items-center gap-2 text-xs sm:text-sm"
+        >
+          <a
+            href={homeHref()}
+            onClick={(e) => {
+              if (isPlainLeftClick(e)) {
+                e.preventDefault();
+                onBack();
+              }
+            }}
             className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border px-3 py-1.5 font-bold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
             style={{
               backgroundColor: 'var(--bg-surface)',
@@ -222,20 +238,27 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
           >
             <ArrowRight size={16} weight="bold" aria-hidden="true" />
             <span>العودة للمعرض</span>
-          </button>
+          </a>
 
-          <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <button
-            type="button"
-            onClick={() => onSelectCategory(album.category)}
+          <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>/</span>
+          <a
+            href={categoryHref(album.category)}
+            onClick={(e) => {
+              if (isPlainLeftClick(e)) {
+                e.preventDefault();
+                onSelectCategory(album.category);
+              }
+            }}
             className="cursor-pointer font-semibold transition-colors hover:text-[var(--accent-text)]"
             style={{ color: 'var(--text-secondary)' }}
           >
             {album.category}
-          </button>
-          <span style={{ color: 'var(--text-muted)' }}>/</span>
-          <span className="max-w-[240px] truncate font-bold sm:max-w-md">{album.title}</span>
-        </div>
+          </a>
+          <span aria-hidden="true" style={{ color: 'var(--text-muted)' }}>/</span>
+          <span className="max-w-[240px] truncate font-bold sm:max-w-md" aria-current="page">
+            {album.title}
+          </span>
+        </nav>
 
         <div className="flex flex-wrap items-center gap-2">
           {viewingProgress &&
@@ -293,14 +316,19 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                       borderColor: followed ? 'var(--accent)' : 'transparent',
                     }}
                   >
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory(cat)}
+                    <a
+                      href={categoryHref(cat)}
+                      onClick={(e) => {
+                        if (isPlainLeftClick(e)) {
+                          e.preventDefault();
+                          onSelectCategory(cat);
+                        }
+                      }}
                       className="cursor-pointer px-3 py-1 text-xs font-bold transition-opacity hover:opacity-85"
                       style={{ color: 'var(--accent-text)' }}
                     >
                       {cat}
-                    </button>
+                    </a>
                     <button
                       type="button"
                       onClick={() => onToggleFollowCategory(cat)}
@@ -469,14 +497,19 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                         borderColor: 'var(--accent)',
                       }}
                     >
-                      <button
-                        type="button"
-                        onClick={() => onSelectPerson(person)}
+                      <a
+                        href={personHref(person)}
+                        onClick={(e) => {
+                          if (isPlainLeftClick(e)) {
+                            e.preventDefault();
+                            onSelectPerson(person);
+                          }
+                        }}
                         className="cursor-pointer px-3 py-1 text-xs font-bold transition-opacity hover:opacity-85"
                         style={{ color: 'var(--accent-text)' }}
                       >
                         {person}
-                      </button>
+                      </a>
                       <button
                         type="button"
                         onClick={() => onToggleFollowPerson(person)}
@@ -512,10 +545,15 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                   الوسوم المرتبطة:
                 </span>
                 {album.tags.map((tag) => (
-                  <button
+                  <a
                     key={tag}
-                    type="button"
-                    onClick={() => onSelectTag(tag)}
+                    href={tagHref(tag)}
+                    onClick={(e) => {
+                      if (isPlainLeftClick(e)) {
+                        e.preventDefault();
+                        onSelectTag(tag);
+                      }
+                    }}
                     className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors hover:border-[var(--accent)] hover:text-[var(--accent-text)]"
                     style={{
                       backgroundColor: 'var(--bg-surface-muted)',
@@ -524,7 +562,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                     }}
                   >
                     #{tag}
-                  </button>
+                  </a>
                 ))}
               </div>
             )}
@@ -731,21 +769,26 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 {upNextAlbum.title}
               </h3>
               <p className="tabular-nums-ar text-xs" style={{ color: 'var(--text-muted)' }}>
-                {upNextAlbum.category} • {upNextAlbum.photos.length} صورة
+                {upNextAlbum.category} • {upNextAlbum.photoCount ?? upNextAlbum.photos.length} صورة
                 {upNextAlbum.people.length > 0
                   ? ` • ${upNextAlbum.people.slice(0, 2).join('، ')}`
                   : ''}
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onSelectAlbum(upNextAlbum)}
+            <a
+              href={albumHref(upNextAlbum.slug)}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onSelectAlbum(upNextAlbum);
+                }
+              }}
               className="inline-flex min-h-[44px] shrink-0 cursor-pointer items-center justify-center gap-2 rounded-2xl px-5 py-2.5 text-sm font-extrabold text-white transition-opacity hover:opacity-95 active:scale-95"
               style={{ backgroundColor: 'var(--accent)' }}
             >
               <span>استعرض الألبوم التالي</span>
               <ArrowLeft size={16} weight="bold" />
-            </button>
+            </a>
           </div>
         </section>
       )}
@@ -760,14 +803,19 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
         <section className="space-y-4 pt-2" aria-label="ألبومات مشابهة">
           <div className="flex items-center justify-between">
             <h2 className="font-display text-xl font-extrabold">ألبومات مشابهة قد تعجبك</h2>
-            <button
-              type="button"
-              onClick={onBack}
+            <a
+              href={homeHref()}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onBack();
+                }
+              }}
               className="cursor-pointer text-sm font-bold hover:underline"
               style={{ color: 'var(--accent-text)' }}
             >
               تصفح كل الألبومات
-            </button>
+            </a>
           </div>
 
           <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
@@ -779,6 +827,7 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                 isFavorite={favoriteAlbumIds.has(rel.id)}
                 onToggleFavorite={onToggleFavoriteAlbum}
                 onOpenAlbum={onSelectAlbum}
+                onSelectCategory={onSelectCategory}
                 onSelectTag={onSelectTag}
                 onSelectPerson={onSelectPerson}
               />

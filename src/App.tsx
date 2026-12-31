@@ -59,7 +59,19 @@ import {
   recordAlbumCompleted,
   recordAlbumVisit,
 } from './utils/engagement';
-import { stripBase, withBase } from './utils/paths';
+import {
+  adminHref,
+  albumHref,
+  categoriesHref,
+  categoryHref,
+  favoritesHref,
+  homeHref,
+  isPlainLeftClick,
+  parseAppRoute,
+  peopleHref,
+  personHref,
+  tagHref,
+} from './utils/paths';
 import { Navbar } from './components/Navbar';
 import { FilterBar } from './components/FilterBar';
 import { AlbumCard } from './components/AlbumCard';
@@ -92,22 +104,19 @@ function loadSet(key: string): Set<string> {
   }
 }
 
-function isAdminLocation(): boolean {
-  const rel = stripBase(window.location.pathname).replace(/\/+$/, '');
-  return rel === '/admin' || window.location.hash === '#admin';
+function readCurrentRoute() {
+  return parseAppRoute(
+    window.location.pathname,
+    window.location.search,
+    window.location.hash
+  );
 }
 
-function getSlugFromLocation(): string | null {
-  const rel = stripBase(window.location.pathname).replace(/\/+$/, '');
-  const pathMatch = rel.match(/^\/album\/([^/]+)$/);
-  if (pathMatch) {
-    return decodeURIComponent(pathMatch[1]);
+function pushAppUrl(targetUrl: string): void {
+  const current = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+  if (current !== targetUrl) {
+    window.history.pushState(null, '', targetUrl);
   }
-  const hash = window.location.hash;
-  if (hash.startsWith('#album/')) {
-    return decodeURIComponent(hash.slice('#album/'.length));
-  }
-  return null;
 }
 
 export default function App() {
@@ -158,21 +167,19 @@ export default function App() {
     }
   });
 
-  const [activeTab, setActiveTab] = useState<ActiveTab>(() =>
-    isAdminLocation() ? 'admin' : 'discover'
-  );
-  const [selectedAlbumSlug, setSelectedAlbumSlug] = useState<string | null>(() =>
-    isAdminLocation() ? null : getSlugFromLocation()
-  );
+  const initialRoute = useMemo(() => readCurrentRoute(), []);
 
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedCategory, setSelectedCategory] = useState<string | null>(null);
-  const [selectedTag, setSelectedTag] = useState<string | null>(null);
-  const [selectedPerson, setSelectedPerson] = useState<string | null>(null);
+  const [activeTab, setActiveTab] = useState<ActiveTab>(initialRoute.tab);
+  const [selectedAlbumSlug, setSelectedAlbumSlug] = useState<string | null>(initialRoute.albumSlug);
+
+  const [searchQuery, setSearchQuery] = useState(initialRoute.searchQuery);
+  const [selectedCategory, setSelectedCategory] = useState<string | null>(initialRoute.category);
+  const [selectedTag, setSelectedTag] = useState<string | null>(initialRoute.tag);
+  const [selectedPerson, setSelectedPerson] = useState<string | null>(initialRoute.person);
   const [sortMode, setSortMode] = useState<SortMode>('popular');
   const [bigOnlyFilter, setBigOnlyFilter] = useState(false);
   const [viewMode, setViewMode] = useState<ViewMode>('grid-dense');
-  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState(initialRoute.searchQuery);
 
   // Debounce search query for server-side FTS5 pagination
   useEffect(() => {
@@ -385,14 +392,72 @@ export default function App() {
     };
   }, [activeTab, favIdsKey, viewingProgress]);
 
+  // Dynamically sync <title>, <meta name="description">, and <link rel="canonical"> on SPA route changes
   useEffect(() => {
-    document.title =
-      activeTab === 'admin'
-        ? `لوحة الإدارة — ${siteSettings.siteName}`
-        : activeTab === 'favorites'
-          ? `مجموعتي — ${siteSettings.siteName}`
-          : `${siteSettings.siteName} — ${siteSettings.siteTagline}`;
-  }, [siteSettings, activeTab]);
+    const activeAlb = selectedAlbumSlug
+      ? (activeAlbumDetail?.slug === selectedAlbumSlug
+          ? activeAlbumDetail
+          : albums.find((a) => a.slug === selectedAlbumSlug)) ?? null
+      : null;
+
+    let title = `${siteSettings.siteName} — ${siteSettings.siteTagline}`;
+    let description = siteSettings.siteDescription;
+    let relCanonical = homeHref();
+
+    if (activeTab === 'admin') {
+      title = `لوحة الإدارة — ${siteSettings.siteName}`;
+      relCanonical = adminHref();
+    } else if (activeAlb) {
+      title = `${activeAlb.title} — ${siteSettings.siteName}`;
+      description = activeAlb.description || `${activeAlb.title} — ${siteSettings.siteName}`;
+      relCanonical = albumHref(activeAlb.slug);
+    } else if (activeTab === 'categories') {
+      title = `التصنيفات — ${siteSettings.siteName}`;
+      description = `تصفح جميع تصنيفات ألبومات الصور في ${siteSettings.siteName}.`;
+      relCanonical = categoriesHref();
+    } else if (activeTab === 'people') {
+      title = `الشخصيات والموديلز — ${siteSettings.siteName}`;
+      description = `دليل الشخصيات والنجوم والموديلز وألبوماتهم في ${siteSettings.siteName}.`;
+      relCanonical = peopleHref();
+    } else if (activeTab === 'favorites') {
+      title = `مجموعتي — ${siteSettings.siteName}`;
+      relCanonical = favoritesHref();
+    } else if (selectedPerson) {
+      title = `صور ${selectedPerson} — ${siteSettings.siteName}`;
+      description = `تصفح أحدث ألبومات وصور ${selectedPerson} عالية الدقة في ${siteSettings.siteName}.`;
+      relCanonical = personHref(selectedPerson);
+    } else if (selectedCategory) {
+      title = `صور ${selectedCategory} — ${siteSettings.siteName}`;
+      description = `ألبومات وصور تصنيف ${selectedCategory} عالية الدقة في ${siteSettings.siteName}.`;
+      relCanonical = categoryHref(selectedCategory);
+    } else if (selectedTag) {
+      title = `صور #${selectedTag} — ${siteSettings.siteName}`;
+      description = `تصفح ألبومات الصور المرتبطة بوسم #${selectedTag} في ${siteSettings.siteName}.`;
+      relCanonical = tagHref(selectedTag);
+    }
+
+    document.title = title;
+
+    const metaDesc = document.querySelector('meta[name="description"]');
+    if (metaDesc && description) {
+      metaDesc.setAttribute('content', description);
+    }
+
+    const canonicalEl = document.querySelector('link[rel="canonical"]');
+    if (canonicalEl) {
+      const origin = window.location.origin;
+      canonicalEl.setAttribute('href', `${origin}${relCanonical}`);
+    }
+  }, [
+    siteSettings,
+    activeTab,
+    selectedAlbumSlug,
+    activeAlbumDetail,
+    albums,
+    selectedCategory,
+    selectedPerson,
+    selectedTag,
+  ]);
 
   // Load GA4 dynamically if configured in Site Settings
   useEffect(() => {
@@ -407,20 +472,34 @@ export default function App() {
     const appPath = selectedAlbumSlug
       ? `/album/${encodeURIComponent(selectedAlbumSlug)}`
       : activeTab === 'discover'
-        ? '/'
+        ? selectedPerson
+          ? `/person/${encodeURIComponent(selectedPerson)}`
+          : selectedCategory
+            ? `/category/${encodeURIComponent(selectedCategory)}`
+            : selectedTag
+              ? `/tag/${encodeURIComponent(selectedTag)}`
+              : '/'
         : `/${activeTab}`;
     const albumObj = selectedAlbumSlug
-      ? albums.find((a) => a.slug === selectedAlbumSlug)
+      ? (activeAlbumDetail?.slug === selectedAlbumSlug
+          ? activeAlbumDetail
+          : albums.find((a) => a.slug === selectedAlbumSlug))
       : undefined;
     trackPageView({
       appPath,
-      title: albumObj
-        ? `${albumObj.title} — ${siteSettings.siteName}`
-        : `${siteSettings.siteName} — ${siteSettings.siteTagline}`,
+      title: document.title,
       albumId: albumObj?.id,
       albumTitle: albumObj?.title,
     });
-  }, [activeTab, selectedAlbumSlug, albums, siteSettings.siteName, siteSettings.siteTagline]);
+  }, [
+    activeTab,
+    selectedAlbumSlug,
+    selectedPerson,
+    selectedCategory,
+    selectedTag,
+    activeAlbumDetail,
+    albums,
+  ]);
 
   // Persist localStorage states
   useEffect(() => {
@@ -613,16 +692,15 @@ export default function App() {
 
   useEffect(() => {
     const syncFromLocation = () => {
-      if (isAdminLocation()) {
-        setActiveTab('admin');
-        setSelectedAlbumSlug(null);
-        setLightboxState(null);
-      } else {
-        const slug = getSlugFromLocation();
-        setSelectedAlbumSlug(slug);
-        if (!slug) setLightboxState(null);
-        setActiveTab((prev) => (prev === 'admin' ? 'discover' : prev));
-      }
+      const route = readCurrentRoute();
+      setActiveTab(route.tab);
+      setSelectedAlbumSlug(route.albumSlug);
+      setSelectedCategory(route.category);
+      setSelectedPerson(route.person);
+      setSelectedTag(route.tag);
+      setSearchQuery(route.searchQuery);
+      setDebouncedSearch(route.searchQuery);
+      if (!route.albumSlug) setLightboxState(null);
     };
     window.addEventListener('popstate', syncFromLocation);
     window.addEventListener('hashchange', syncFromLocation);
@@ -718,24 +796,35 @@ export default function App() {
     });
   }, []);
 
-  const openAdmin = () => {
+  const navigateToTab = (tab: ActiveTab) => {
     setSelectedAlbumSlug(null);
     setLightboxState(null);
-    setActiveTab('admin');
-    const adminPath = withBase('/admin');
-    if (window.location.pathname !== adminPath) {
-      window.history.pushState(null, '', adminPath);
+    lastTrackedAlbumIdRef.current = null;
+    setActiveTab(tab);
+    if (tab === 'discover') {
+      setSelectedCategory(null);
+      setSelectedPerson(null);
+      setSelectedTag(null);
+      setBigOnlyFilter(false);
+      pushAppUrl(homeHref());
+    } else if (tab === 'categories') {
+      pushAppUrl(categoriesHref());
+    } else if (tab === 'people') {
+      pushAppUrl(peopleHref());
+    } else if (tab === 'favorites') {
+      pushAppUrl(favoritesHref());
+    } else if (tab === 'admin') {
+      pushAppUrl(adminHref());
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const openAdmin = () => {
+    navigateToTab('admin');
+  };
+
   const exitAdmin = () => {
-    setActiveTab('discover');
-    const homePath = withBase('/');
-    if (window.location.pathname !== homePath || window.location.hash === '#admin') {
-      window.history.pushState(null, '', homePath);
-    }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    navigateToTab('discover');
   };
 
   const openAlbum = useCallback(
@@ -748,7 +837,7 @@ export default function App() {
       } else {
         setLightboxState(null);
       }
-      window.history.pushState(null, '', withBase(`/album/${encodeURIComponent(album.slug)}`));
+      pushAppUrl(albumHref(album.slug));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [recordViewingAlbum]
@@ -766,7 +855,7 @@ export default function App() {
       if (typeof startPhotoIndex === 'number') {
         setLightboxState({ index: startPhotoIndex, autoplay: false });
       }
-      window.history.pushState(null, '', withBase(`/album/${encodeURIComponent(slug)}`));
+      pushAppUrl(albumHref(slug));
       window.scrollTo({ top: 0, behavior: 'smooth' });
     },
     [albums, openAlbum]
@@ -776,14 +865,21 @@ export default function App() {
     setSelectedAlbumSlug(null);
     setLightboxState(null);
     lastTrackedAlbumIdRef.current = null;
-    const homePath = withBase('/');
-    if (window.location.pathname !== homePath || window.location.hash) {
-      window.history.pushState(null, '', homePath);
+    if (selectedPerson) {
+      pushAppUrl(personHref(selectedPerson));
+    } else if (selectedCategory) {
+      pushAppUrl(categoryHref(selectedCategory));
+    } else if (selectedTag) {
+      pushAppUrl(tagHref(selectedTag));
+    } else {
+      pushAppUrl(homeHref());
     }
   };
 
   const resetHome = () => {
-    closeAlbum();
+    setSelectedAlbumSlug(null);
+    setLightboxState(null);
+    lastTrackedAlbumIdRef.current = null;
     setActiveTab('discover');
     setSearchQuery('');
     setSelectedCategory(null);
@@ -791,6 +887,7 @@ export default function App() {
     setSelectedPerson(null);
     setBigOnlyFilter(false);
     setSortMode('popular');
+    pushAppUrl(homeHref());
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -958,28 +1055,55 @@ export default function App() {
   };
 
   const handleSelectCategory = (cat: string | null) => {
-    closeAlbum();
+    setSelectedAlbumSlug(null);
+    setLightboxState(null);
+    lastTrackedAlbumIdRef.current = null;
     setSelectedCategory(cat);
+    setSelectedPerson(null);
+    setSelectedTag(null);
     setBigOnlyFilter(false);
     setActiveTab('discover');
-    if (cat) markCategorySeen(cat);
+    if (cat) {
+      markCategorySeen(cat);
+      pushAppUrl(categoryHref(cat));
+    } else {
+      pushAppUrl(homeHref());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleSelectTag = (tag: string | null) => {
-    closeAlbum();
+    setSelectedAlbumSlug(null);
+    setLightboxState(null);
+    lastTrackedAlbumIdRef.current = null;
     setSelectedTag(tag);
+    setSelectedCategory(null);
+    setSelectedPerson(null);
     setBigOnlyFilter(false);
     setActiveTab('discover');
+    if (tag) {
+      pushAppUrl(tagHref(tag));
+    } else {
+      pushAppUrl(homeHref());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSelectPerson = (personName: string) => {
-    closeAlbum();
+  const handleSelectPerson = (personName: string | null) => {
+    setSelectedAlbumSlug(null);
+    setLightboxState(null);
+    lastTrackedAlbumIdRef.current = null;
     setSelectedPerson(personName);
+    setSelectedCategory(null);
+    setSelectedTag(null);
     setBigOnlyFilter(false);
     setActiveTab('discover');
-    markPersonSeen(personName);
+    if (personName) {
+      markPersonSeen(personName);
+      pushAppUrl(personHref(personName));
+    } else {
+      pushAppUrl(homeHref());
+    }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -1153,11 +1277,7 @@ export default function App() {
         siteTagline={siteSettings.siteTagline}
         isAdminLoggedIn={isAdminLoggedIn}
         activeTab={activeTab}
-        onTabChange={(tab) => {
-          closeAlbum();
-          setActiveTab(tab);
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
+        onTabChange={navigateToTab}
         searchQuery={searchQuery}
         onSearchChange={setSearchQuery}
         darkMode={darkMode}
@@ -1267,10 +1387,96 @@ export default function App() {
           />
         ) : (
           <div className="space-y-6 pb-16">
-            {isCleanDiscoverHome && (
+            {isCleanDiscoverHome ? (
               <h1 className="sr-only">
                 {siteSettings.siteName} — {siteSettings.siteTagline}
               </h1>
+            ) : (selectedCategory || selectedPerson || selectedTag) && (
+              <section
+                aria-label="عنوان الأرشيف"
+                className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border px-4 py-3.5 sm:px-5"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="space-y-1">
+                  <nav
+                    aria-label="مسار التنقل"
+                    className="flex flex-wrap items-center gap-1.5 text-xs font-semibold"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    <a
+                      href={homeHref()}
+                      onClick={(e) => {
+                        if (isPlainLeftClick(e)) {
+                          e.preventDefault();
+                          resetHome();
+                        }
+                      }}
+                      className="hover:text-[var(--accent-text)]"
+                    >
+                      الرئيسية
+                    </a>
+                    <span aria-hidden="true">/</span>
+                    {selectedCategory && (
+                      <>
+                        <a
+                          href={categoriesHref()}
+                          onClick={(e) => {
+                            if (isPlainLeftClick(e)) {
+                              e.preventDefault();
+                              navigateToTab('categories');
+                            }
+                          }}
+                          className="hover:text-[var(--accent-text)]"
+                        >
+                          التصنيفات
+                        </a>
+                        <span aria-hidden="true">/</span>
+                        <span style={{ color: 'var(--text-primary)' }}>{selectedCategory}</span>
+                      </>
+                    )}
+                    {selectedPerson && (
+                      <>
+                        <a
+                          href={peopleHref()}
+                          onClick={(e) => {
+                            if (isPlainLeftClick(e)) {
+                              e.preventDefault();
+                              navigateToTab('people');
+                            }
+                          }}
+                          className="hover:text-[var(--accent-text)]"
+                        >
+                          الشخصيات والموديلز
+                        </a>
+                        <span aria-hidden="true">/</span>
+                        <span style={{ color: 'var(--text-primary)' }}>{selectedPerson}</span>
+                      </>
+                    )}
+                    {selectedTag && (
+                      <span style={{ color: 'var(--text-primary)' }}>#{selectedTag}</span>
+                    )}
+                  </nav>
+                  <h1 className="font-display text-xl font-extrabold sm:text-2xl">
+                    {selectedPerson
+                      ? `صور ${selectedPerson}`
+                      : selectedCategory
+                        ? `تصنيف: ${selectedCategory}`
+                        : `وسم: #${selectedTag}`}
+                  </h1>
+                </div>
+                <span
+                  className="tabular-nums-ar rounded-full px-3 py-1 text-xs font-bold"
+                  style={{
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-text)',
+                  }}
+                >
+                  {catalogTotal} ألبوم
+                </span>
+              </section>
             )}
 
             {/* Retention & Discovery Rails (Daily Pick, Streak, Continue Viewing, Personalized, Trending, PWA) */}
@@ -1286,10 +1492,7 @@ export default function App() {
                 onOpenAlbumBySlug={(slug) => openAlbumBySlug(slug)}
                 onSelectPerson={handleSelectPerson}
                 onSelectCategory={(cat) => handleSelectCategory(cat)}
-                onOpenCollection={() => {
-                  setActiveTab('favorites');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onOpenCollection={() => navigateToTab('favorites')}
                 onOpenExploreFeed={handleOpenExploreFeed}
                 onApplyQuickMood={handleQuickMood}
                 pickingRandom={pickingRandom}
@@ -1330,12 +1533,12 @@ export default function App() {
                 onViewModeChange={setViewMode}
                 categories={categories}
                 selectedCategory={selectedCategory}
-                onSelectCategory={setSelectedCategory}
+                onSelectCategory={handleSelectCategory}
                 popularTags={popularTags}
                 selectedTag={selectedTag}
-                onSelectTag={setSelectedTag}
+                onSelectTag={handleSelectTag}
                 selectedPerson={selectedPerson}
-                onClearPerson={() => setSelectedPerson(null)}
+                onClearPerson={() => handleSelectPerson(null)}
                 searchQuery={searchQuery}
                 onClearSearch={() => setSearchQuery('')}
                 totalCount={catalogTotal}
@@ -1372,8 +1575,9 @@ export default function App() {
                       progressPercent={viewingProgress[album.id]?.percent}
                       onToggleFavorite={toggleFavoriteAlbum}
                       onOpenAlbum={openAlbum}
-                      onSelectTag={(tag) => setSelectedTag(tag)}
-                      onSelectPerson={(name) => setSelectedPerson(name)}
+                      onSelectCategory={(cat) => handleSelectCategory(cat)}
+                      onSelectTag={(tag) => handleSelectTag(tag)}
+                      onSelectPerson={(name) => handleSelectPerson(name)}
                     />
                   ))}
                 </section>
@@ -1465,6 +1669,8 @@ export default function App() {
           siteDescription={siteSettings.siteDescription}
           categories={categories}
           onSelectCategory={(cat) => handleSelectCategory(cat)}
+          onOpenCategories={() => navigateToTab('categories')}
+          onOpenPeople={() => navigateToTab('people')}
           onResetHome={resetHome}
           onOpenAdmin={openAdmin}
         />

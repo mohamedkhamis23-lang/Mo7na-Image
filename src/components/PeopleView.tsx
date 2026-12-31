@@ -13,7 +13,7 @@ import {
 import { FollowedEntityEntry, PersonSummary } from '../types';
 import { fetchPeople } from '../services/api';
 import { formatCompactNumber } from '../utils/format';
-import { resolveAssetUrl } from '../utils/paths';
+import { isPlainLeftClick, personHref, resolveAssetUrl } from '../utils/paths';
 
 interface PeopleViewProps {
   people?: PersonSummary[];
@@ -149,48 +149,50 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
             {people.map((person) => {
               const isFollowed = Boolean(followedPeople[person.name]);
               return (
-                <div
+                <article
                   key={person.id}
-                  onClick={() => onSelectPerson(person.name)}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      onSelectPerson(person.name);
-                    }
-                  }}
-                  className="surface-card group flex cursor-pointer flex-col gap-3.5 rounded-2xl p-4 text-right"
+                  className="surface-card group relative flex flex-col gap-3.5 rounded-2xl p-4 text-right"
                 >
                   <div className="flex items-center gap-3">
-                    {person.avatar ? (
-                      <img
-                        src={resolveAssetUrl(person.avatar)}
-                        alt={person.name}
-                        loading="lazy"
-                        className="h-12 w-12 shrink-0 rounded-2xl object-cover"
-                      />
-                    ) : (
-                      <div
-                        className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-display text-lg font-extrabold text-white shadow-sm"
-                        style={{
-                          background: 'linear-gradient(135deg, var(--accent) 0%, #823110 100%)',
-                        }}
-                      >
-                        {person.name.charAt(0)}
-                      </div>
-                    )}
-
-                    <div className="min-w-0 flex-1">
-                      <h2 className="truncate font-display text-base font-extrabold group-hover:text-[var(--accent-text)]">
-                        {person.name}
-                      </h2>
-                      {person.bio && (
-                        <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
-                          {person.bio}
-                        </p>
+                    <a
+                      href={personHref(person.name)}
+                      onClick={(e) => {
+                        if (isPlainLeftClick(e)) {
+                          e.preventDefault();
+                          onSelectPerson(person.name);
+                        }
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3"
+                    >
+                      {person.avatar ? (
+                        <img
+                          src={resolveAssetUrl(person.avatar)}
+                          alt={person.name}
+                          loading="lazy"
+                          className="h-12 w-12 shrink-0 rounded-2xl object-cover"
+                        />
+                      ) : (
+                        <div
+                          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl font-display text-lg font-extrabold text-white shadow-sm"
+                          style={{
+                            background: 'linear-gradient(135deg, var(--accent) 0%, #823110 100%)',
+                          }}
+                        >
+                          {person.name.charAt(0)}
+                        </div>
                       )}
-                    </div>
+
+                      <div className="min-w-0 flex-1">
+                        <h2 className="truncate font-display text-base font-extrabold group-hover:text-[var(--accent-text)]">
+                          {person.name}
+                        </h2>
+                        {person.bio && (
+                          <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
+                            {person.bio}
+                          </p>
+                        )}
+                      </div>
+                    </a>
 
                     {onToggleFollowPerson ? (
                       <button
@@ -233,7 +235,17 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                   </div>
 
                   {person.samples.length > 0 && (
-                    <div className="grid h-28 grid-cols-3 gap-1.5 overflow-hidden rounded-xl">
+                    <a
+                      href={personHref(person.name)}
+                      onClick={(e) => {
+                        if (isPlainLeftClick(e)) {
+                          e.preventDefault();
+                          onSelectPerson(person.name);
+                        }
+                      }}
+                      className="grid h-28 grid-cols-3 gap-1.5 overflow-hidden rounded-xl"
+                      aria-label={`عرض جميع ألبومات ${person.name}`}
+                    >
                       {[0, 1, 2].map((idx) => {
                         const src = person.samples[idx] ?? person.samples[0];
                         return (
@@ -243,14 +255,14 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                           >
                             <img
                               src={resolveAssetUrl(src)}
-                              alt=""
+                              alt={person.name}
                               loading="lazy"
                               className="h-full w-full object-cover transition-transform duration-500 group-hover:scale-105"
                             />
                           </div>
                         );
                       })}
-                    </div>
+                    </a>
                   )}
 
                   <div
@@ -266,7 +278,7 @@ export const PeopleView: React.FC<PeopleViewProps> = ({
                       {formatCompactNumber(person.totalViews)}
                     </span>
                   </div>
-                </div>
+                </article>
               );
             })}
           </div>

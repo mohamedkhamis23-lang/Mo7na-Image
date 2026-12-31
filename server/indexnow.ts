@@ -244,12 +244,55 @@ export async function submitIndexNowUrls(
 export async function submitAllSiteUrlsToIndexNow(): Promise<IndexNowSubmissionResult> {
   const albumSlugs = (
     db
-      .prepare('SELECT slug FROM albums ORDER BY created_at DESC LIMIT 9999')
-      .all() as unknown as {
-      slug: string;
-    }[]
+      .prepare(
+        "SELECT slug FROM albums WHERE scheduled_at IS NULL OR scheduled_at <= datetime('now') ORDER BY created_at DESC LIMIT 8500"
+      )
+      .all() as unknown as { slug: string }[]
   ).map((r) => `/album/${encodeURIComponent(r.slug)}`);
 
-  const urls = ['/', ...albumSlugs];
+  const categoryPaths = (
+    db
+      .prepare(
+        `SELECT DISTINCT c.name FROM categories c
+         LEFT JOIN album_categories ac ON ac.category = c.name
+         JOIN albums a ON (a.id = ac.album_id OR a.category = c.name)
+         WHERE a.scheduled_at IS NULL OR a.scheduled_at <= datetime('now')
+         LIMIT 500`
+      )
+      .all() as unknown as { name: string }[]
+  ).map((r) => `/category/${encodeURIComponent(r.name)}`);
+
+  const peoplePaths = (
+    db
+      .prepare(
+        `SELECT DISTINCT p.name FROM people p
+         JOIN album_people ap ON ap.person_id = p.id
+         JOIN albums a ON a.id = ap.album_id
+         WHERE a.scheduled_at IS NULL OR a.scheduled_at <= datetime('now')
+         LIMIT 700`
+      )
+      .all() as unknown as { name: string }[]
+  ).map((r) => `/person/${encodeURIComponent(r.name)}`);
+
+  const tagPaths = (
+    db
+      .prepare(
+        `SELECT DISTINCT at.tag FROM album_tags at
+         JOIN albums a ON a.id = at.album_id
+         WHERE a.scheduled_at IS NULL OR a.scheduled_at <= datetime('now')
+         LIMIT 290`
+      )
+      .all() as unknown as { tag: string }[]
+  ).map((r) => `/tag/${encodeURIComponent(r.tag)}`);
+
+  const urls = [
+    '/',
+    '/categories',
+    '/people',
+    ...categoryPaths,
+    ...peoplePaths,
+    ...tagPaths,
+    ...albumSlugs,
+  ];
   return submitIndexNowUrls(urls, { force: true });
 }

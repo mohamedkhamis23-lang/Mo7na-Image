@@ -2,7 +2,14 @@ import React, { useEffect, useState } from 'react';
 import { Images, Heart, ThumbsUp, Eye, User } from '@phosphor-icons/react';
 import { GalleryAlbum, ViewMode } from '../types';
 import { formatCompactNumber } from '../utils/format';
-import { resolveAssetUrl } from '../utils/paths';
+import {
+  albumHref,
+  categoryHref,
+  isPlainLeftClick,
+  personHref,
+  resolveAssetUrl,
+  tagHref,
+} from '../utils/paths';
 
 interface AlbumCardProps {
   album: GalleryAlbum;
@@ -11,6 +18,7 @@ interface AlbumCardProps {
   progressPercent?: number;
   onToggleFavorite: (albumId: string) => void;
   onOpenAlbum: (album: GalleryAlbum) => void;
+  onSelectCategory?: (category: string) => void;
   onSelectTag: (tag: string) => void;
   onSelectPerson: (personName: string) => void;
 }
@@ -22,6 +30,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
   progressPercent,
   onToggleFavorite,
   onOpenAlbum,
+  onSelectCategory,
   onSelectTag,
   onSelectPerson,
 }) => {
@@ -54,26 +63,28 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
     >
       {/* Cover Image Area */}
       <div
-        className={`relative w-full cursor-pointer overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${
+        className={`relative w-full overflow-hidden bg-neutral-200 dark:bg-neutral-800 ${
           isDense ? 'aspect-[4/5]' : 'aspect-[4/3]'
         }`}
-        onClick={() => onOpenAlbum(album)}
-        role="button"
-        tabIndex={0}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            onOpenAlbum(album);
-          }
-        }}
-        aria-label={`فتح ألبوم ${album.title} (${album.photoCount ?? album.photos.length} صورة)`}
       >
-        <img
-          src={resolveAssetUrl(activeImage)}
-          alt={album.title}
-          loading="lazy"
-          className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
-        />
+        <a
+          href={albumHref(album.slug)}
+          onClick={(e) => {
+            if (isPlainLeftClick(e)) {
+              e.preventDefault();
+              onOpenAlbum(album);
+            }
+          }}
+          className="block h-full w-full"
+          aria-label={`فتح ألبوم ${album.title} (${album.photoCount ?? album.photos.length} صورة)`}
+        >
+          <img
+            src={resolveAssetUrl(activeImage)}
+            alt={album.title}
+            loading="lazy"
+            className="h-full w-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.04]"
+          />
+        </a>
 
         {/* Subtle Top & Bottom Gradient Vignettes */}
         <div
@@ -174,12 +185,22 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
       <div className={`flex flex-1 flex-col justify-between ${isDense ? 'p-3' : 'p-4'}`}>
         <div>
           <h3
-            onClick={() => onOpenAlbum(album)}
-            className={`cursor-pointer font-display font-bold leading-snug transition-colors hover:text-[var(--accent-text)] ${
+            className={`font-display font-bold leading-snug transition-colors hover:text-[var(--accent-text)] ${
               isDense ? 'line-clamp-2 text-[14px]' : 'line-clamp-2 text-base'
             }`}
           >
-            {album.title}
+            <a
+              href={albumHref(album.slug)}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onOpenAlbum(album);
+                }
+              }}
+              className="block"
+            >
+              {album.title}
+            </a>
           </h3>
 
           {!isDense && album.description && (
@@ -197,10 +218,15 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-1.5 text-xs">
             <div className="flex min-w-0 flex-wrap items-center gap-1">
               {album.people.slice(0, isDense ? 2 : 3).map((person) => (
-                <button
+                <a
                   key={person}
-                  type="button"
-                  onClick={() => onSelectPerson(person)}
+                  href={personHref(person)}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      onSelectPerson(person);
+                    }
+                  }}
                   className="inline-flex max-w-[140px] cursor-pointer items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:text-[var(--accent-text)]"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
@@ -209,7 +235,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
                 >
                   <User size={11} weight="bold" className="shrink-0" aria-hidden="true" />
                   <span className="truncate">{person}</span>
-                </button>
+                </a>
               ))}
             </div>
 
@@ -220,16 +246,23 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
               )
                 .slice(0, 2)
                 .map((cat) => (
-                  <span
+                  <a
                     key={cat}
-                    className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+                    href={categoryHref(cat)}
+                    onClick={(e) => {
+                      if (isPlainLeftClick(e) && onSelectCategory) {
+                        e.preventDefault();
+                        onSelectCategory(cat);
+                      }
+                    }}
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold transition-colors hover:text-[var(--accent-text)]"
                     style={{
                       backgroundColor: 'var(--bg-surface-muted)',
                       color: 'var(--text-muted)',
                     }}
                   >
                     {cat}
-                  </span>
+                  </a>
                 ))}
               {album.categories && album.categories.length > 2 && (
                 <span
@@ -249,10 +282,15 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
           {album.tags.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {album.tags.slice(0, isDense ? 2 : 3).map((tag) => (
-                <button
+                <a
                   key={tag}
-                  type="button"
-                  onClick={() => onSelectTag(tag)}
+                  href={tagHref(tag)}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      onSelectTag(tag);
+                    }
+                  }}
                   className="cursor-pointer rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors hover:text-[var(--accent-text)]"
                   style={{
                     backgroundColor: 'var(--bg-surface-muted)',
@@ -260,7 +298,7 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
                   }}
                 >
                   #{tag}
-                </button>
+                </a>
               ))}
             </div>
           )}

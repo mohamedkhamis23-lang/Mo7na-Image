@@ -12,6 +12,7 @@ import {
   Tag,
 } from '@phosphor-icons/react';
 import { SortMode, ViewMode } from '../types';
+import { categoryHref, homeHref, isPlainLeftClick, tagHref } from '../utils/paths';
 
 interface FilterBarProps {
   sortMode: SortMode;
@@ -66,10 +67,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
   return (
     <section className="space-y-3" aria-label="أدوات التصفية والترتيب">
       {/* Category Pills Row */}
-      <div className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5">
-        <button
-          type="button"
-          onClick={() => onSelectCategory(null)}
+      <nav className="no-scrollbar flex items-center gap-2 overflow-x-auto pb-0.5" aria-label="التصنيفات">
+        <a
+          href={homeHref()}
+          onClick={(e) => {
+            if (isPlainLeftClick(e)) {
+              e.preventDefault();
+              onSelectCategory(null);
+            }
+          }}
+          aria-current={selectedCategory === null ? 'page' : undefined}
           className="shrink-0 cursor-pointer rounded-full border px-4 py-1.5 text-sm font-semibold transition-all duration-150"
           style={{
             backgroundColor: selectedCategory === null ? 'var(--text-primary)' : 'var(--bg-surface)',
@@ -78,15 +85,21 @@ export const FilterBar: React.FC<FilterBarProps> = ({
           }}
         >
           الكل
-        </button>
+        </a>
 
         {categories.map((cat) => {
           const active = selectedCategory === cat;
           return (
-            <button
+            <a
               key={cat}
-              type="button"
-              onClick={() => onSelectCategory(active ? null : cat)}
+              href={active ? homeHref() : categoryHref(cat)}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onSelectCategory(active ? null : cat);
+                }
+              }}
+              aria-current={active ? 'page' : undefined}
               className="shrink-0 cursor-pointer rounded-full border px-4 py-1.5 text-sm font-semibold transition-all duration-150 hover:border-[var(--border-strong)]"
               style={{
                 backgroundColor: active ? 'var(--accent)' : 'var(--bg-surface)',
@@ -95,10 +108,10 @@ export const FilterBar: React.FC<FilterBarProps> = ({
               }}
             >
               {cat}
-            </button>
+            </a>
           );
         })}
-      </div>
+      </nav>
 
       {/* Popular Tags Strip (Gallery Aggregator Style) */}
       {popularTags.length > 0 && (
@@ -121,10 +134,16 @@ export const FilterBar: React.FC<FilterBarProps> = ({
             {visibleTags.map((tag) => {
               const active = selectedTag === tag;
               return (
-                <button
+                <a
                   key={tag}
-                  type="button"
-                  onClick={() => onSelectTag(active ? null : tag)}
+                  href={active ? homeHref() : tagHref(tag)}
+                  onClick={(e) => {
+                    if (isPlainLeftClick(e)) {
+                      e.preventDefault();
+                      onSelectTag(active ? null : tag);
+                    }
+                  }}
+                  aria-current={active ? 'page' : undefined}
                   className="cursor-pointer rounded-lg px-2.5 py-1 text-xs font-medium transition-colors"
                   style={{
                     backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -133,7 +152,7 @@ export const FilterBar: React.FC<FilterBarProps> = ({
                   }}
                 >
                   #{tag}
-                </button>
+                </a>
               );
             })}
 

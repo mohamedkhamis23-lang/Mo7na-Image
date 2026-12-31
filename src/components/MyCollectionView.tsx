@@ -469,6 +469,7 @@ export const MyCollectionView: React.FC<MyCollectionViewProps> = ({
                 progressPercent={viewingProgress[album.id]?.percent}
                 onToggleFavorite={onToggleFavoriteAlbum}
                 onOpenAlbum={(a) => onOpenAlbum(a)}
+                onSelectCategory={onSelectCategory}
                 onSelectTag={onSelectTag}
                 onSelectPerson={onSelectPerson}
               />

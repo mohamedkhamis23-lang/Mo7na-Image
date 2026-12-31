@@ -2,7 +2,7 @@ import React from 'react';
 import { Images, ArrowLeft } from '@phosphor-icons/react';
 import { CategorySummary } from '../services/adminApi';
 import { formatCompactNumber } from '../utils/format';
-import { resolveAssetUrl } from '../utils/paths';
+import { categoryHref, isPlainLeftClick, resolveAssetUrl } from '../utils/paths';
 
 interface CategoriesViewProps {
   categories: CategorySummary[];
@@ -27,10 +27,15 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
           const thumbs = cat.samples ?? [];
 
           return (
-            <button
+            <a
               key={cat.id}
-              type="button"
-              onClick={() => onSelectCategory(cat.name)}
+              href={categoryHref(cat.name)}
+              onClick={(e) => {
+                if (isPlainLeftClick(e)) {
+                  e.preventDefault();
+                  onSelectCategory(cat.name);
+                }
+              }}
               className="surface-card group flex cursor-pointer flex-col overflow-hidden rounded-2xl text-right"
             >
               {/* Collage Header */}
@@ -95,7 +100,7 @@ export const CategoriesView: React.FC<CategoriesViewProps> = ({
                   {formatCompactNumber(cat.totalViews)} مشاهدة
                 </span>
               </div>
-            </button>
+            </a>
           );
         })}
       </div>
