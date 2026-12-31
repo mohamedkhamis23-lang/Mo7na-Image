@@ -52,9 +52,53 @@ interface TagRow {
   tag: string;
 }
 
+interface AlbumCategoryRow {
+  album_id: string;
+  category: string;
+}
+
 interface AlbumPersonRow {
   album_id: string;
   name: string;
+}
+
+function normalizeCategoryList(
+  categories?: string[] | string,
+  fallbackCategory?: string
+): string[] {
+  const rawList: string[] = [];
+  const pushSplit = (val: string) => {
+    for (const part of val.split(/[,،\n]+/)) {
+      const clean = part.trim();
+      if (clean) rawList.push(clean);
+    }
+  };
+  if (Array.isArray(categories)) {
+    for (const c of categories) {
+      if (typeof c === 'string') pushSplit(c);
+    }
+  } else if (typeof categories === 'string') {
+    pushSplit(categories);
+  }
+  if (rawList.length === 0 && typeof fallbackCategory === 'string') {
+    pushSplit(fallbackCategory);
+  }
+  const unique = Array.from(new Set(rawList));
+  return unique.length > 0 ? unique : ['عام'];
+}
+
+function syncAlbumCategories(albumId: string, categoryList: string[]): string[] {
+  const clean = normalizeCategoryList(categoryList);
+  db.prepare('DELETE FROM album_categories WHERE album_id = ?').run(albumId);
+  const ensureCat = db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)');
+  const linkCat = db.prepare(
+    'INSERT OR IGNORE INTO album_categories (album_id, category) VALUES (?, ?)'
+  );
+  for (const cat of clean) {
+    ensureCat.run(cat);
+    linkCat.run(albumId, cat);
+  }
+  return clean;
 }
 
 function syncAlbumPeople(albumId: string, peopleNames: string[]): void {
@@ -124,6 +168,10 @@ function hydrateAlbums(rows: AlbumRow[], mode: 'summary' | 'full' = 'full'): Gal
     .prepare(`SELECT album_id, tag FROM album_tags WHERE album_id IN (${placeholders})`)
     .all(...ids) as unknown as TagRow[];
 
+  const categoryRows = db
+    .prepare(`SELECT album_id, category FROM album_categories WHERE album_id IN (${placeholders})`)
+    .all(...ids) as unknown as AlbumCategoryRow[];
+
   const personRows = db
     .prepare(
       `SELECT ap.album_id, p.name
@@ -157,6 +205,13 @@ function hydrateAlbums(rows: AlbumRow[], mode: 'summary' | 'full' = 'full'): Gal
     tagsByAlbum.set(t.album_id, list);
   }
 
+  const categoriesByAlbum = new Map<string, string[]>();
+  for (const c of categoryRows) {
+    const list = categoriesByAlbum.get(c.album_id) ?? [];
+    list.push(c.category);
+    categoriesByAlbum.set(c.album_id, list);
+  }
+
   const peopleByAlbum = new Map<string, string[]>();
   for (const row of personRows) {
     const list = peopleByAlbum.get(row.album_id) ?? [];
@@ -170,13 +225,24 @@ function hydrateAlbums(rows: AlbumRow[], mode: 'summary' | 'full' = 'full'): Gal
       typeof r.photo_count === 'number' && r.photo_count > 0
         ? r.photo_count
         : loadedPhotos.length;
+    const rawCats = categoriesByAlbum.get(r.id) ?? [];
+    const orderedCats =
+      rawCats.length > 0
+        ? [
+            ...(r.category && rawCats.includes(r.category) ? [r.category] : []),
+            ...rawCats.filter((c) => c !== r.category),
+          ]
+        : r.category
+          ? [r.category]
+          : [];
     return {
       id: r.id,
       slug: r.slug,
       title: r.title,
       description: r.description,
       coverImage: r.cover_image,
-      category: r.category,
+      category: orderedCats[0] || r.category,
+      categories: orderedCats,
       tags: tagsByAlbum.get(r.id) ?? [],
       people: peopleByAlbum.get(r.id) ?? [],
       views: r.views,
@@ -236,8 +302,10 @@ export function listAlbumsPaginated(params: ListAlbumsParams = {}): PaginatedAlb
   }
 
   if (params.category) {
-    where.push('a.category = ?');
-    bindings.push(params.category);
+    where.push(
+      '(a.category = ? OR EXISTS (SELECT 1 FROM album_categories ac WHERE ac.album_id = a.id AND ac.category = ?))'
+    );
+    bindings.push(params.category, params.category);
   }
 
   if (params.featured) {
@@ -353,7 +421,9 @@ export function getAlbumBySlug(
   const relatedRows = db
     .prepare(
       `SELECT a.*, (
-         (CASE WHEN a.category = ? THEN 3 ELSE 0 END) +
+         (SELECT COUNT(*) FROM album_categories ac1
+          INNER JOIN album_categories ac2 ON ac1.category = ac2.category
+          WHERE ac1.album_id = a.id AND ac2.album_id = ?) * 3 +
          (SELECT COUNT(*) FROM album_people ap1
           INNER JOIN album_people ap2 ON ap1.person_id = ap2.person_id
           WHERE ap1.album_id = a.id AND ap2.album_id = ?) * 4 +
@@ -364,7 +434,11 @@ export function getAlbumBySlug(
        FROM albums a
        WHERE a.id != ? AND ${PUBLISHED_FILTER}
        AND (
-         a.category = ?
+         EXISTS (
+           SELECT 1 FROM album_categories ac1
+           INNER JOIN album_categories ac2 ON ac1.category = ac2.category
+           WHERE ac1.album_id = a.id AND ac2.album_id = ?
+         )
          OR EXISTS (
            SELECT 1 FROM album_people ap1
            INNER JOIN album_people ap2 ON ap1.person_id = ap2.person_id
@@ -379,7 +453,7 @@ export function getAlbumBySlug(
        ORDER BY rel_score DESC, a.views DESC
        LIMIT 5`
     )
-    .all(row.category, row.id, row.id, row.id, row.category, row.id, row.id) as unknown as AlbumRow[];
+    .all(row.id, row.id, row.id, row.id, row.id, row.id, row.id) as unknown as AlbumRow[];
 
   let finalRelated = relatedRows;
   if (finalRelated.length < 5) {
@@ -401,7 +475,8 @@ export function getAlbumBySlug(
 export interface CreateAlbumInput {
   title: string;
   description: string;
-  category: string;
+  category?: string;
+  categories?: string[];
   people: string[];
   tags: string[];
   featured?: boolean;
@@ -430,6 +505,8 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
 
   const coverImage =
     input.coverImage && input.coverImage.trim() ? input.coverImage.trim() : input.photos[0].src;
+  const cleanCategories = normalizeCategoryList(input.categories, input.category);
+  const primaryCategory = cleanCategories[0];
   const cleanTags = Array.from(
     new Set(input.tags.map((t) => t.trim().replace(/^#+/, '')).filter(Boolean))
   );
@@ -449,17 +526,14 @@ export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
       input.title.trim(),
       input.description.trim(),
       coverImage,
-      input.category,
+      primaryCategory,
       publishedAt,
       input.featured ? 1 : 0,
       input.sourceWebsite?.trim() || null,
       input.sourceUrl?.trim() || null
     );
 
-    // Ensure category exists in categories table
-    db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)').run(
-      input.category
-    );
+    syncAlbumCategories(id, cleanCategories);
 
     const insertPhoto = db.prepare(
       `INSERT INTO photos (
@@ -807,7 +881,8 @@ export function listCategories(): CategorySummary[] {
         COALESCE(SUM(a.photo_count), 0) as photoCount,
         COALESCE(SUM(a.views), 0) as totalViews
        FROM categories c
-       LEFT JOIN albums a ON a.category = c.name
+       LEFT JOIN album_categories ac ON ac.category = c.name
+       LEFT JOIN albums a ON a.id = ac.album_id
        GROUP BY c.id, c.name
        ORDER BY c.sort_order ASC, c.id ASC`
     )
@@ -816,10 +891,11 @@ export function listCategories(): CategorySummary[] {
   const sampleRows = db
     .prepare(
       `SELECT category, cover_image FROM (
-         SELECT category, cover_image,
-                ROW_NUMBER() OVER (PARTITION BY category ORDER BY views DESC, created_at DESC) as rn
-         FROM albums
-         WHERE ${PUBLISHED_FILTER.replace(/a\./g, '')}
+         SELECT ac.category, a.cover_image,
+                ROW_NUMBER() OVER (PARTITION BY ac.category ORDER BY a.views DESC, a.created_at DESC) as rn
+         FROM album_categories ac
+         INNER JOIN albums a ON a.id = ac.album_id
+         WHERE ${PUBLISHED_FILTER}
        ) WHERE rn <= 3`
     )
     .all() as unknown as { category: string; cover_image: string }[];
@@ -857,6 +933,16 @@ export function renameCategory(id: number, newName: string): CategorySummary | n
   try {
     db.prepare('UPDATE categories SET name = ? WHERE id = ?').run(trimmed, id);
     db.prepare('UPDATE albums SET category = ? WHERE category = ?').run(trimmed, existing.name);
+    const linkedAlbums = db
+      .prepare('SELECT album_id FROM album_categories WHERE category = ?')
+      .all(existing.name) as unknown as { album_id: string }[];
+    const insertCat = db.prepare(
+      'INSERT OR IGNORE INTO album_categories (album_id, category) VALUES (?, ?)'
+    );
+    for (const row of linkedAlbums) {
+      insertCat.run(row.album_id, trimmed);
+    }
+    db.prepare('DELETE FROM album_categories WHERE category = ?').run(existing.name);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
@@ -884,13 +970,41 @@ export function deleteCategory(id: number, fallbackCategory?: string): boolean {
 
   db.exec('BEGIN');
   try {
-    db.prepare('UPDATE albums SET category = ? WHERE category = ?').run(fallback, existing.name);
+    const affectedAlbums = db
+      .prepare('SELECT DISTINCT album_id FROM album_categories WHERE category = ?')
+      .all(existing.name) as unknown as { album_id: string }[];
+
+    db.prepare('DELETE FROM album_categories WHERE category = ?').run(existing.name);
     db.prepare('DELETE FROM categories WHERE id = ?').run(id);
+
+    const findRemaining = db.prepare(
+      'SELECT category FROM album_categories WHERE album_id = ? LIMIT 1'
+    );
+    const linkFallback = db.prepare(
+      'INSERT OR IGNORE INTO album_categories (album_id, category) VALUES (?, ?)'
+    );
+    const ensureFallback = db.prepare(
+      'INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)'
+    );
+    const setPrimary = db.prepare('UPDATE albums SET category = ? WHERE id = ?');
+
+    for (const row of affectedAlbums) {
+      const rem = findRemaining.get(row.album_id) as { category: string } | undefined;
+      if (rem) {
+        setPrimary.run(rem.category, row.album_id);
+      } else {
+        ensureFallback.run(fallback);
+        linkFallback.run(row.album_id, fallback);
+        setPrimary.run(fallback, row.album_id);
+      }
+    }
+    db.prepare('UPDATE albums SET category = ? WHERE category = ?').run(fallback, existing.name);
     db.exec('COMMIT');
   } catch (err) {
     db.exec('ROLLBACK');
     throw err;
   }
+  rebuildAllAlbumFts();
   return true;
 }
 
@@ -931,6 +1045,7 @@ export interface UpdateAlbumInput {
   title?: string;
   description?: string;
   category?: string;
+  categories?: string[];
   people?: string[];
   tags?: string[];
   featured?: boolean;
@@ -949,10 +1064,13 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
     typeof input.title === 'string' && input.title.trim() ? input.title.trim() : existing.title;
   const description =
     typeof input.description === 'string' ? input.description.trim() : existing.description;
-  const category =
-    typeof input.category === 'string' && input.category.trim()
-      ? input.category.trim()
-      : existing.category;
+  const hasCategoriesUpdate =
+    Array.isArray(input.categories) ||
+    (typeof input.category === 'string' && Boolean(input.category.trim()));
+  const nextCategories = hasCategoriesUpdate
+    ? normalizeCategoryList(input.categories, input.category || existing.category)
+    : null;
+  const category = nextCategories ? nextCategories[0] : existing.category;
   const featured =
     typeof input.featured === 'boolean' ? (input.featured ? 1 : 0) : existing.featured;
   const rating =
@@ -972,7 +1090,11 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
        WHERE id = ?`
     ).run(title, description, category, featured, rating, coverImage, id);
 
-    db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)').run(category);
+    if (nextCategories) {
+      syncAlbumCategories(id, nextCategories);
+    } else {
+      db.prepare('INSERT OR IGNORE INTO categories (name, sort_order) VALUES (?, 99)').run(category);
+    }
 
     if (Array.isArray(input.tags)) {
       db.prepare('DELETE FROM album_tags WHERE album_id = ?').run(id);
@@ -1310,7 +1432,9 @@ export function getPersonalizedRecommendations(input: {
     scoreParams.push(...seedIds);
 
     scoreParts.push(
-      `(CASE WHEN a.category IN (SELECT DISTINCT category FROM albums WHERE id IN (${seedPh})) THEN 2 ELSE 0 END)`
+      `(SELECT COUNT(*) FROM album_categories ac1
+        INNER JOIN album_categories ac2 ON ac1.category = ac2.category
+        WHERE ac1.album_id = a.id AND ac2.album_id IN (${seedPh})) * 2`
     );
     scoreParams.push(...seedIds);
   }
@@ -1414,12 +1538,16 @@ export function getFollowedUpdates(input: {
   }
 
   const catCountStmt = db.prepare(
-    `SELECT COUNT(*) as c FROM albums a WHERE a.category = ? AND ${PUBLISHED_FILTER}`
+    `SELECT COUNT(DISTINCT a.id) as c
+     FROM albums a
+     INNER JOIN album_categories ac ON ac.album_id = a.id
+     WHERE ac.category = ? AND ${PUBLISHED_FILTER}`
   );
   const catLatestStmt = db.prepare(
     `SELECT a.id, a.slug, a.title, a.cover_image as coverImage, a.published_at as publishedAt
      FROM albums a
-     WHERE a.category = ? AND ${PUBLISHED_FILTER}
+     INNER JOIN album_categories ac ON ac.album_id = a.id
+     WHERE ac.category = ? AND ${PUBLISHED_FILTER}
      ORDER BY a.published_at DESC, a.created_at DESC
      LIMIT 1`
   );

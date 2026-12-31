@@ -213,15 +213,36 @@ export const AlbumCard: React.FC<AlbumCardProps> = ({
               ))}
             </div>
 
-            <span
-              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                color: 'var(--text-muted)',
-              }}
-            >
-              {album.category}
-            </span>
+            <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
+              {(album.categories && album.categories.length > 0
+                ? album.categories
+                : [album.category]
+              )
+                .slice(0, 2)
+                .map((cat) => (
+                  <span
+                    key={cat}
+                    className="rounded-md px-1.5 py-0.5 text-[11px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    {cat}
+                  </span>
+                ))}
+              {album.categories && album.categories.length > 2 && (
+                <span
+                  className="tabular-nums-ar rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  +{album.categories.length - 2}
+                </span>
+              )}
+            </div>
           </div>
 
           {/* Top Tags */}

@@ -112,6 +112,9 @@ importerRouter.post('/jobs', (req: AuthedRequest, res) => {
             publishedAt: typeof item?.publishedAt === 'string' ? item.publishedAt : undefined,
             useOriginalDate: item?.useOriginalDate !== false,
             category: typeof item?.category === 'string' ? item.category : undefined,
+            categories: Array.isArray(item?.categories)
+              ? (item.categories as string[])
+              : undefined,
             defaultCategory:
               typeof item?.defaultCategory === 'string' ? item.defaultCategory : undefined,
             mapCategoryToPeople: Boolean(item?.mapCategoryToPeople),
@@ -226,6 +229,7 @@ importerRouter.post('/jobs', (req: AuthedRequest, res) => {
         publishedAt: typeof req.body?.publishedAt === 'string' ? req.body.publishedAt : undefined,
         useOriginalDate: req.body?.useOriginalDate !== false,
         category: typeof req.body?.category === 'string' ? req.body.category : undefined,
+        categories: Array.isArray(req.body?.categories) ? req.body.categories : undefined,
         defaultCategory:
           typeof req.body?.defaultCategory === 'string' ? req.body.defaultCategory : undefined,
         mapCategoryToPeople: Boolean(req.body?.mapCategoryToPeople),

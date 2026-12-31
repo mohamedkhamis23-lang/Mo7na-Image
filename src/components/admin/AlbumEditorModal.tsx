@@ -32,7 +32,14 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   const [currentAlbum, setCurrentAlbum] = useState<GalleryAlbum>(album);
   const [title, setTitle] = useState(album.title);
   const [description, setDescription] = useState(album.description);
-  const [category, setCategory] = useState(album.category);
+  const [selectedCategories, setSelectedCategories] = useState<string[]>(() =>
+    album.categories && album.categories.length > 0
+      ? album.categories
+      : album.category
+        ? [album.category]
+        : ['عام']
+  );
+  const [newCatInput, setNewCatInput] = useState('');
   const [peopleText, setPeopleText] = useState(album.people.join('، '));
   const [featured, setFeatured] = useState(Boolean(album.featured));
   const [rating, setRating] = useState(album.rating);
@@ -46,6 +53,29 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
   const [uploadingPhotos, setUploadingPhotos] = useState(false);
   const [error, setError] = useState('');
   const addPhotosInputRef = useRef<HTMLInputElement>(null);
+
+  const addCategories = (raw?: string) => {
+    const src = raw ?? newCatInput;
+    const parts = src
+      .split(/[,،\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    setSelectedCategories((prev) => {
+      const next = [...prev];
+      for (const p of parts) {
+        if (!next.includes(p)) next.push(p);
+      }
+      return next;
+    });
+    if (raw === undefined) setNewCatInput('');
+  };
+
+  const toggleSuggestedCategory = (name: string) => {
+    setSelectedCategories((prev) =>
+      prev.includes(name) ? (prev.length > 1 ? prev.filter((c) => c !== name) : prev) : [...prev, name]
+    );
+  };
 
   const toggleSuggestedPerson = (name: string) => {
     const list = peopleText
@@ -68,10 +98,12 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
     setSaving(true);
     setError('');
     try {
+      const finalCats = selectedCategories.length > 0 ? selectedCategories : ['عام'];
       const { album: updated } = await adminApi.updateAlbum(currentAlbum.id, {
         title: title.trim(),
         description: description.trim(),
-        category,
+        category: finalCats[0],
+        categories: finalCats,
         people: peopleText,
         featured,
         rating,
@@ -214,29 +246,101 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
               />
             </div>
 
-            <div>
-              <label htmlFor="ed-cat" className="mb-1 block text-xs font-bold">
-                التصنيف
+            <div className="sm:col-span-2 space-y-2">
+              <label htmlFor="ed-cat" className="block text-xs font-bold">
+                التصنيفات (يمكن اختيار أكثر من تصنيف)
               </label>
-              <select
-                id="ed-cat"
-                value={category}
-                onChange={(e) => setCategory(e.target.value)}
-                className="h-10 w-full rounded-xl border px-3 text-sm outline-none focus:border-[var(--accent)]"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {Array.from(new Set([category, ...categories])).map((c) => (
-                  <option key={c} value={c}>
-                    {c}
-                  </option>
+              <div className="flex flex-wrap gap-1.5">
+                {selectedCategories.map((c) => (
+                  <span
+                    key={c}
+                    className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--accent)',
+                      color: 'var(--accent-text)',
+                    }}
+                  >
+                    <span>{c}</span>
+                    {selectedCategories.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setSelectedCategories(selectedCategories.filter((x) => x !== c))
+                        }
+                        className="cursor-pointer"
+                        aria-label={`إزالة ${c}`}
+                      >
+                        <X size={11} weight="bold" />
+                      </button>
+                    )}
+                  </span>
                 ))}
-              </select>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  id="ed-cat"
+                  type="text"
+                  list="ed-categories-list"
+                  value={newCatInput}
+                  onChange={(e) => setNewCatInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addCategories();
+                    }
+                  }}
+                  placeholder="أضف تصنيفاً أو عدة تصنيفات مفصولة بفاصلة..."
+                  className="h-9 flex-1 rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                />
+                <datalist id="ed-categories-list">
+                  {Array.from(new Set([...selectedCategories, ...categories])).map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+                <button
+                  type="button"
+                  onClick={() => addCategories()}
+                  className="h-9 cursor-pointer rounded-xl border px-3 text-xs font-bold hover:border-[var(--accent)]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  إضافة
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {Array.from(new Set([...selectedCategories, ...categories]))
+                  .slice(0, 14)
+                  .map((c) => {
+                    const active = selectedCategories.includes(c);
+                    return (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => toggleSuggestedCategory(c)}
+                        className="cursor-pointer rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors"
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--accent-soft)'
+                            : 'var(--bg-surface-muted)',
+                          borderColor: active ? 'var(--accent)' : 'var(--border-subtle)',
+                          color: active ? 'var(--accent-text)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {c}
+                      </button>
+                    );
+                  })}
+              </div>
             </div>
 
-            <div>
+            <div className="sm:col-span-2">
               <label htmlFor="ed-people" className="mb-1 block text-xs font-bold">
                 الشخصيات / الموديلز (مفصولة بفاصلة)
               </label>

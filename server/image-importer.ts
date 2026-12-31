@@ -590,12 +590,14 @@ export function parseFngmlArticleHtml(html: string, pageUrl: string): ParsedArti
   const categories: string[] = [];
   const seenCats = new Set<string>();
   const pushCategory = (name: string) => {
-    const clean = name.trim();
-    if (!clean) return;
-    const norm = normalizeArabic(clean);
-    if (seenCats.has(norm)) return;
-    seenCats.add(norm);
-    categories.push(clean);
+    for (const piece of name.split(/[,،]+/)) {
+      const clean = piece.trim();
+      if (!clean) continue;
+      const norm = normalizeArabic(clean);
+      if (seenCats.has(norm)) continue;
+      seenCats.add(norm);
+      categories.push(clean);
+    }
   };
   for (const block of categoryBlocks) {
     for (const name of extractAnchorTexts(block, pageUrl, true)) {
@@ -1300,12 +1302,14 @@ export function checkDuplicateImport(input: {
 
 export interface ImportPreviewOutput extends ParsedArticleMetadata {
   suggestedCategory: string;
+  suggestedCategories: string[];
   suggestedPeople: string[];
   duplicate: DuplicateReport;
 }
 
 function suggestCategoryAndPeople(extractedCategories: string[]): {
   suggestedCategory: string;
+  suggestedCategories: string[];
   suggestedPeople: string[];
 } {
   const dbCategories = (
@@ -1318,14 +1322,17 @@ function suggestCategoryAndPeople(extractedCategories: string[]): {
     db.prepare('SELECT name FROM people ORDER BY name ASC').all() as unknown as { name: string }[]
   ).map((r) => r.name);
 
-  let matchedExistingCategory = '';
+  const suggestedCategories: string[] = [];
+  const seenCats = new Set<string>();
   const suggestedPeople: string[] = [];
 
   for (const extCat of extractedCategories) {
     const normExt = normalizeArabic(extCat);
-    if (!matchedExistingCategory) {
-      const catHit = dbCategories.find((c) => normalizeArabic(c) === normExt);
-      if (catHit) matchedExistingCategory = catHit;
+    const catHit = dbCategories.find((c) => normalizeArabic(c) === normExt);
+    const resolvedCat = catHit || extCat.trim();
+    if (resolvedCat && !seenCats.has(normalizeArabic(resolvedCat))) {
+      seenCats.add(normalizeArabic(resolvedCat));
+      suggestedCategories.push(resolvedCat);
     }
     const personHit = dbPeople.find((p) => normalizeArabic(p) === normExt);
     if (personHit && !suggestedPeople.includes(personHit)) {
@@ -1333,10 +1340,15 @@ function suggestCategoryAndPeople(extractedCategories: string[]): {
     }
   }
 
-  const suggestedCategory =
-    matchedExistingCategory || extractedCategories[0] || dbCategories[0] || 'عام';
+  if (suggestedCategories.length === 0) {
+    suggestedCategories.push(dbCategories[0] || 'عام');
+  }
 
-  return { suggestedCategory, suggestedPeople };
+  return {
+    suggestedCategory: suggestedCategories[0],
+    suggestedCategories,
+    suggestedPeople,
+  };
 }
 
 export async function previewImageImport(input: {
@@ -1361,7 +1373,9 @@ export async function previewImageImport(input: {
   }
 
   const parsed = parseFngmlArticleHtml(html, pageUrl || srcConfig.referer);
-  const { suggestedCategory, suggestedPeople } = suggestCategoryAndPeople(parsed.categories);
+  const { suggestedCategory, suggestedCategories, suggestedPeople } = suggestCategoryAndPeople(
+    parsed.categories
+  );
   const duplicate = checkDuplicateImport({
     sourceUrl: parsed.sourceUrl,
     title: parsed.title,
@@ -1370,6 +1384,7 @@ export async function previewImageImport(input: {
   return {
     ...parsed,
     suggestedCategory,
+    suggestedCategories,
     suggestedPeople,
     duplicate,
   };
@@ -1443,6 +1458,7 @@ export interface CreateImportJobInput {
   publishedAt?: string;
   useOriginalDate?: boolean;
   category?: string;
+  categories?: string[];
   defaultCategory?: string;
   mapCategoryToPeople?: boolean;
   people?: string[];
@@ -1657,8 +1673,24 @@ export function enqueueImportJob(
   const id = `imp-${Date.now()}-${crypto.randomBytes(4).toString('hex')}`;
   const now = Date.now();
   const cleanTitle = decodeHtmlEntities(input.title || '').trim();
-  const rawCat = input.category || (input.defaultCategory !== '__auto__' ? input.defaultCategory : '');
-  const cleanCategory = decodeHtmlEntities(rawCat || '').trim();
+  const inputCats: string[] = [];
+  if (Array.isArray(input.categories)) {
+    for (const c of input.categories) {
+      for (const p of decodeHtmlEntities(c).split(/[,،]+/)) {
+        const clean = p.trim();
+        if (clean && !inputCats.includes(clean)) inputCats.push(clean);
+      }
+    }
+  }
+  if (inputCats.length === 0) {
+    const rawCat =
+      input.category || (input.defaultCategory !== '__auto__' ? input.defaultCategory : '');
+    for (const p of decodeHtmlEntities(rawCat || '').split(/[,،]+/)) {
+      const clean = p.trim();
+      if (clean && !inputCats.includes(clean)) inputCats.push(clean);
+    }
+  }
+  const cleanCategory = inputCats.join('، ');
   const cleanPeople = Array.isArray(input.people)
     ? input.people.map((p) => decodeHtmlEntities(p).trim()).filter(Boolean)
     : [];
@@ -1724,7 +1756,24 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
     let title = decodeHtmlEntities(input.title || '').trim();
     let description = decodeHtmlEntities(input.description || '').trim();
     let publishedAt = (input.publishedAt || '').trim();
-    let category = decodeHtmlEntities(input.category || '').trim();
+    let categories: string[] = [];
+    const pushUniqueCat = (raw: string) => {
+      for (const piece of decodeHtmlEntities(raw).split(/[,،]+/)) {
+        const clean = piece.trim();
+        if (!clean) continue;
+        if (!categories.some((c) => normalizeArabic(c) === normalizeArabic(clean))) {
+          categories.push(clean);
+        }
+      }
+    };
+    if (Array.isArray(input.categories)) {
+      for (const c of input.categories) {
+        if (typeof c === 'string') pushUniqueCat(c);
+      }
+    }
+    if (categories.length === 0 && input.category) {
+      pushUniqueCat(input.category);
+    }
     let people = Array.isArray(input.people)
       ? Array.from(new Set(input.people.map((p) => decodeHtmlEntities(p).trim()).filter(Boolean)))
       : [];
@@ -1764,11 +1813,12 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
               ? parsed.publishedAt
               : new Date().toISOString().slice(0, 10);
         }
-        if (!category) {
-          category =
-            input.defaultCategory && input.defaultCategory !== '__auto__'
-              ? input.defaultCategory.trim()
-              : suggestions.suggestedCategory;
+        if (categories.length === 0) {
+          if (input.defaultCategory && input.defaultCategory !== '__auto__') {
+            pushUniqueCat(input.defaultCategory);
+          } else {
+            for (const c of suggestions.suggestedCategories) pushUniqueCat(c);
+          }
         }
         // Merge batch/manual people with auto-matched & optional entry-category people
         const mergedPeople = [...people];
@@ -1800,12 +1850,14 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
       }
     }
 
-    if (!category) {
-      category =
-        input.defaultCategory && input.defaultCategory !== '__auto__'
-          ? input.defaultCategory.trim()
-          : 'عام';
+    if (categories.length === 0) {
+      if (input.defaultCategory && input.defaultCategory !== '__auto__') {
+        pushUniqueCat(input.defaultCategory);
+      } else {
+        categories = ['عام'];
+      }
     }
+    const categoryDisplay = categories.join('، ');
     if (!publishedAt || !/^\d{4}-\d{2}-\d{2}$/.test(publishedAt)) {
       publishedAt = new Date().toISOString().slice(0, 10);
     }
@@ -1831,7 +1883,7 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
         duplicate_of_album_id: postScrapeDup.matches[0]?.albumId || null,
         title,
         title_norm: normalizeArabic(title),
-        category,
+        category: categoryDisplay,
         total_images: images.length,
         error_message: `تم اكتشاف استيراد مكرر (${postScrapeDup.reasons.join(', ')}) — مطابق للألبوم: ${postScrapeDup.matches[0]?.title || ''}`,
       });
@@ -1844,7 +1896,7 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
     updateJobProgress(jobId, {
       title,
       title_norm: normalizeArabic(title),
-      category,
+      category: categoryDisplay,
       people_json: JSON.stringify(people),
       tags_json: JSON.stringify(tags),
       cover_image: coverImageUrl || targetImages[0]?.url || null,
@@ -1962,7 +2014,8 @@ async function executeImportTask(task: PendingJobTask): Promise<void> {
     const album = createAlbum({
       title,
       description,
-      category,
+      category: categories[0],
+      categories,
       people,
       tags,
       featured: Boolean(input.featured),

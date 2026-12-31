@@ -86,6 +86,13 @@ export function initDatabase(): void {
       FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
     );
 
+    CREATE TABLE IF NOT EXISTS album_categories (
+      album_id TEXT NOT NULL,
+      category TEXT NOT NULL,
+      PRIMARY KEY (album_id, category),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
     CREATE TABLE IF NOT EXISTS people (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       name TEXT UNIQUE NOT NULL,
@@ -189,6 +196,7 @@ export function initDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_albums_published ON albums(published_at);
     CREATE INDEX IF NOT EXISTS idx_photos_album ON photos(album_id, sort_order);
     CREATE INDEX IF NOT EXISTS idx_tags_tag ON album_tags(tag);
+    CREATE INDEX IF NOT EXISTS idx_album_categories_cat ON album_categories(category, album_id);
     CREATE INDEX IF NOT EXISTS idx_people_name ON people(name);
     CREATE INDEX IF NOT EXISTS idx_album_people_person ON album_people(person_id);
     CREATE INDEX IF NOT EXISTS idx_admin_sessions_expires ON admin_sessions(expires_at);
@@ -265,6 +273,23 @@ export function initDatabase(): void {
     `);
   }
 
+  // Backfill album_categories for any existing albums that don't have join rows yet
+  const needsCatBackfill = (
+    db
+      .prepare(
+        `SELECT COUNT(*) as c FROM albums a
+         WHERE a.category != ''
+           AND NOT EXISTS (SELECT 1 FROM album_categories ac WHERE ac.album_id = a.id)`
+      )
+      .get() as unknown as { c: number }
+  ).c;
+  if (needsCatBackfill > 0) {
+    db.exec(`
+      INSERT OR IGNORE INTO album_categories (album_id, category)
+      SELECT id, category FROM albums WHERE category != ''
+    `);
+  }
+
   // Backfill FTS5 index if album count differs from FTS count
   const albumTotal = (db.prepare('SELECT COUNT(*) as c FROM albums').get() as { c: number }).c;
   const ftsTotal = (db.prepare('SELECT COUNT(*) as c FROM albums_fts').get() as { c: number }).c;
@@ -281,6 +306,14 @@ export function syncAlbumFts(albumId: string): void {
     | { id: string; title: string; description: string; category: string }
     | undefined;
   if (!album) return;
+
+  const catsText = (
+    db
+      .prepare('SELECT category FROM album_categories WHERE album_id = ?')
+      .all(albumId) as unknown as { category: string }[]
+  )
+    .map((r) => r.category)
+    .join(' ');
 
   const tagsText = (
     db.prepare('SELECT tag FROM album_tags WHERE album_id = ?').all(albumId) as unknown as {
@@ -305,7 +338,7 @@ export function syncAlbumFts(albumId: string): void {
   db.prepare(
     `INSERT INTO albums_fts (album_id, title, description, category, tags_text, people_text)
      VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(album.id, album.title, album.description, album.category, tagsText, peopleText);
+  ).run(album.id, album.title, album.description, catsText || album.category, tagsText, peopleText);
 }
 
 export function removeAlbumFts(albumId: string): void {
@@ -322,7 +355,10 @@ export function rebuildAllAlbumFts(): void {
         a.id,
         a.title,
         a.description,
-        a.category,
+        COALESCE(
+          (SELECT GROUP_CONCAT(ac.category, ' ') FROM album_categories ac WHERE ac.album_id = a.id),
+          a.category
+        ),
         COALESCE((SELECT GROUP_CONCAT(t.tag, ' ') FROM album_tags t WHERE t.album_id = a.id), ''),
         COALESCE((
           SELECT GROUP_CONCAT(p.name, ' ')

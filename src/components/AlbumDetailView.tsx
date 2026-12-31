@@ -121,7 +121,6 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
     setComments(initialComments ?? []);
   }, [album.id, initialComments]);
 
-  const isCategoryFollowed = Boolean(followedCategories[album.category]);
   const upNextAlbum = relatedAlbums[0] ?? null;
 
   const handleShare = async () => {
@@ -280,37 +279,49 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-start">
           <div className="max-w-3xl space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => onSelectCategory(album.category)}
-                className="cursor-pointer rounded-full px-3 py-1 text-xs font-bold"
-                style={{
-                  backgroundColor: 'var(--accent-soft)',
-                  color: 'var(--accent-text)',
-                }}
-              >
-                {album.category}
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleFollowCategory(album.category)}
-                className="inline-flex cursor-pointer items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-bold transition-colors"
-                style={{
-                  backgroundColor: isCategoryFollowed
-                    ? 'var(--accent-soft)'
-                    : 'var(--bg-surface-muted)',
-                  borderColor: isCategoryFollowed ? 'var(--accent)' : 'var(--border-subtle)',
-                  color: isCategoryFollowed ? 'var(--accent-text)' : 'var(--text-secondary)',
-                }}
-                aria-pressed={isCategoryFollowed}
-              >
-                {isCategoryFollowed ? (
-                  <BellRinging size={12} weight="fill" />
-                ) : (
-                  <Bell size={12} weight="bold" />
-                )}
-                <span>{isCategoryFollowed ? 'تتابع التصنيف ✓' : 'تابع التصنيف'}</span>
-              </button>
+              {(album.categories && album.categories.length > 0
+                ? album.categories
+                : [album.category]
+              ).map((cat) => {
+                const followed = Boolean(followedCategories[cat]);
+                return (
+                  <div
+                    key={cat}
+                    className="inline-flex items-center overflow-hidden rounded-full border"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: followed ? 'var(--accent)' : 'transparent',
+                    }}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => onSelectCategory(cat)}
+                      className="cursor-pointer px-3 py-1 text-xs font-bold transition-opacity hover:opacity-85"
+                      style={{ color: 'var(--accent-text)' }}
+                    >
+                      {cat}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => onToggleFollowCategory(cat)}
+                      className="inline-flex cursor-pointer items-center gap-1 border-r px-2 py-1 text-[11px] font-bold transition-colors"
+                      style={{
+                        borderColor: 'var(--accent)',
+                        backgroundColor: followed ? 'var(--accent)' : 'transparent',
+                        color: followed ? '#ffffff' : 'var(--accent-text)',
+                      }}
+                      aria-pressed={followed}
+                      title={followed ? `تتابع ${cat}` : `تابع تصنيف ${cat}`}
+                    >
+                      {followed ? (
+                        <BellRinging size={11} weight="fill" />
+                      ) : (
+                        <Bell size={11} weight="bold" />
+                      )}
+                    </button>
+                  </div>
+                );
+              })}
               <span
                 className="inline-flex items-center gap-1 rounded-full px-3 py-1 text-xs font-semibold"
                 style={{

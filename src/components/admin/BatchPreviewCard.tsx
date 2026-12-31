@@ -38,7 +38,7 @@ export interface BatchPreviewItem {
   preview?: ImportPreviewResult;
   title: string;
   description: string;
-  category: string;
+  categories: string[];
   publishedAt: string;
   people: string[];
   tags: string[];
@@ -123,9 +123,27 @@ export const BatchPreviewCard: React.FC<BatchPreviewCardProps> = ({
   onOpenAlbumBySlug,
   onNotify,
 }) => {
+  const [newCategoryInput, setNewCategoryInput] = useState('');
   const [newPersonInput, setNewPersonInput] = useState('');
   const [newTagInput, setNewTagInput] = useState('');
   const [newImageUrlInput, setNewImageUrlInput] = useState('');
+
+  const handleAddCategories = (rawValue?: string) => {
+    const src = rawValue ?? newCategoryInput;
+    const parts = src
+      .split(/[,،]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const next = [...item.categories];
+    for (const c of parts) {
+      if (!next.some((existing) => normalizeArabicText(existing) === normalizeArabicText(c))) {
+        next.push(c);
+      }
+    }
+    onChange(item.id, { categories: next });
+    if (rawValue === undefined) setNewCategoryInput('');
+  };
 
   const isDup = Boolean(item.preview?.duplicate.isDuplicate);
   const blockedByDup = isDup && !item.allowDuplicate;
@@ -283,17 +301,18 @@ export const BatchPreviewCard: React.FC<BatchPreviewCardProps> = ({
                   فشل الجلب
                 </span>
               )}
-              {item.category && (
+              {item.categories.map((cat) => (
                 <span
+                  key={cat}
                   className="rounded-full px-2 py-0.5 text-[10px] font-bold"
                   style={{
                     backgroundColor: 'var(--accent-soft)',
                     color: 'var(--accent-text)',
                   }}
                 >
-                  {item.category}
+                  {cat}
                 </span>
-              )}
+              ))}
             </div>
 
             <div
@@ -545,53 +564,108 @@ export const BatchPreviewCard: React.FC<BatchPreviewCardProps> = ({
               </div>
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold">التصنيف (entry-category)</label>
-                  <input
-                    type="text"
-                    list={`batch-cats-${item.id}`}
-                    value={item.category}
-                    onChange={(e) => onChange(item.id, { category: e.target.value })}
-                    className="h-9 w-full rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
-                    style={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                    }}
-                  />
-                  <datalist id={`batch-cats-${item.id}`}>
+                <div className="space-y-1.5">
+                  <label className="block text-xs font-bold">
+                    التصنيفات (entry-category — يدعم عدة تصنيفات)
+                  </label>
+                  <div className="flex flex-wrap gap-1">
+                    {item.categories.map((c) => (
+                      <span
+                        key={c}
+                        className="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          borderColor: 'var(--accent)',
+                          color: 'var(--accent-text)',
+                        }}
+                      >
+                        <span>{c}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onChange(item.id, {
+                              categories: item.categories.filter((x) => x !== c),
+                            })
+                          }
+                          className="cursor-pointer"
+                        >
+                          <X size={10} weight="bold" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      list={`batch-cats-${item.id}`}
+                      value={newCategoryInput}
+                      onChange={(e) => setNewCategoryInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddCategories();
+                        }
+                      }}
+                      placeholder="أضف تصنيفاً أو عدة تصنيفات بفاصلة..."
+                      className="h-8 flex-1 rounded-lg border px-2.5 text-xs outline-none focus:border-[var(--accent)]"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    />
+                    <datalist id={`batch-cats-${item.id}`}>
+                      {Array.from(
+                        new Set([
+                          ...(item.preview?.categories || []),
+                          ...categories.map((c) => c.name),
+                        ])
+                      ).map((name) => (
+                        <option key={name} value={name} />
+                      ))}
+                    </datalist>
+                    <button
+                      type="button"
+                      onClick={() => handleAddCategories()}
+                      className="inline-flex h-8 cursor-pointer items-center gap-1 rounded-lg border px-2 text-xs font-bold"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <Plus size={12} weight="bold" />
+                      <span>إضافة</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1">
                     {Array.from(
                       new Set([
                         ...(item.preview?.categories || []),
                         ...categories.map((c) => c.name),
                       ])
-                    ).map((name) => (
-                      <option key={name} value={name} />
-                    ))}
-                  </datalist>
-                  {item.preview && item.preview.categories.length > 0 && (
-                    <div className="mt-1 flex flex-wrap gap-1">
-                      {item.preview.categories.map((c) => (
+                    )
+                      .filter(
+                        (c) =>
+                          !item.categories.some(
+                            (sel) => normalizeArabicText(sel) === normalizeArabicText(c)
+                          )
+                      )
+                      .slice(0, 6)
+                      .map((c) => (
                         <button
                           key={c}
                           type="button"
-                          onClick={() => onChange(item.id, { category: c })}
-                          className="cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-bold"
+                          onClick={() => handleAddCategories(c)}
+                          className="cursor-pointer rounded-full border px-2 py-0.5 text-[10px] font-semibold"
                           style={{
-                            backgroundColor:
-                              item.category === c ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                            borderColor:
-                              item.category === c ? 'var(--accent)' : 'var(--border-subtle)',
-                            color:
-                              item.category === c
-                                ? 'var(--accent-text)'
-                                : 'var(--text-secondary)',
+                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
                           }}
                         >
-                          {c}
+                          + {c}
                         </button>
                       ))}
-                    </div>
-                  )}
+                  </div>
                 </div>
 
                 <div>

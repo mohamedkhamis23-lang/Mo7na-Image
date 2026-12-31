@@ -16,6 +16,7 @@ export interface GalleryAlbum {
   description: string;
   coverImage: string;
   category: string;
+  categories?: string[];
   tags: string[];
   people: string[];
   views: number;

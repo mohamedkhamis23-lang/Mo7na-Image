@@ -880,7 +880,9 @@ export default function App() {
         delete next[catName];
         showToast(`تم إلغاء متابعة تصنيف ${catName}`);
       } else {
-        const count = albums.filter((a) => a.category === catName).length;
+        const count = albums.filter((a) =>
+          (a.categories && a.categories.length > 0 ? a.categories : [a.category]).includes(catName)
+        ).length;
         next[catName] = {
           name: catName,
           lastSeenAlbumCount: count,
@@ -913,7 +915,9 @@ export default function App() {
       if (!entry) return prev;
       const latestCount =
         followUpdatesMap[`category:${catName}`]?.albumCount ??
-        albums.filter((a) => a.category === catName).length;
+        albums.filter((a) =>
+          (a.categories && a.categories.length > 0 ? a.categories : [a.category]).includes(catName)
+        ).length;
       if (latestCount <= entry.lastSeenAlbumCount) return prev;
       return {
         ...prev,

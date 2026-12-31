@@ -270,6 +270,8 @@ adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res
   const title = typeof req.body.title === 'string' ? req.body.title.trim() : '';
   const description = typeof req.body.description === 'string' ? req.body.description.trim() : '';
   const category = typeof req.body.category === 'string' ? req.body.category.trim() : 'عام';
+  const categories =
+    req.body.categories !== undefined ? parseCommaList(req.body.categories) : parseCommaList(category);
   const people = parseCommaList(req.body.people);
   const tags =
     typeof req.body.tags === 'string'
@@ -302,7 +304,8 @@ adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res
   const album = createAlbum({
     title,
     description,
-    category,
+    category: categories[0] || category || 'عام',
+    categories,
     people,
     tags,
     featured,
@@ -336,10 +339,14 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
       ? (req.body.photoCaptions as Record<string, string>)
       : undefined;
 
+  const categories =
+    req.body?.categories !== undefined ? parseCommaList(req.body.categories) : undefined;
+
   const updated = updateAlbum(String(req.params.id), {
     title: req.body?.title,
     description: req.body?.description,
     category: req.body?.category,
+    categories,
     people,
     featured: typeof req.body?.featured === 'boolean' ? req.body.featured : undefined,
     rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,

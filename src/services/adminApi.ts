@@ -103,6 +103,7 @@ export interface CreateAdminAlbumPayload {
   title: string;
   description: string;
   category: string;
+  categories?: string[];
   people: string;
   tags: string;
   featured?: boolean;
@@ -158,6 +159,7 @@ export interface ImportPreviewResult {
   tags: string[];
   images: ImportedArticleImage[];
   suggestedCategory: string;
+  suggestedCategories?: string[];
   suggestedPeople: string[];
   duplicate: ImportDuplicateReport;
 }
@@ -299,6 +301,9 @@ export const adminApi = {
     form.append('title', payload.title);
     form.append('description', payload.description);
     form.append('category', payload.category);
+    if (payload.categories && payload.categories.length > 0) {
+      form.append('categories', payload.categories.join('، '));
+    }
     form.append('people', payload.people);
     form.append('tags', payload.tags);
     form.append('featured', payload.featured ? 'true' : 'false');
@@ -317,6 +322,7 @@ export const adminApi = {
       title?: string;
       description?: string;
       category?: string;
+      categories?: string[] | string;
       people?: string[] | string;
       featured?: boolean;
       rating?: number;
@@ -517,6 +523,7 @@ export const adminApi = {
       publishedAt?: string;
       useOriginalDate?: boolean;
       category?: string;
+      categories?: string[];
       defaultCategory?: string;
       mapCategoryToPeople?: boolean;
       people?: string[];
@@ -560,6 +567,7 @@ export const adminApi = {
         publishedAt?: string;
         useOriginalDate?: boolean;
         category?: string;
+        categories?: string[];
         people?: string[];
         tags?: string[];
         coverImageUrl?: string;

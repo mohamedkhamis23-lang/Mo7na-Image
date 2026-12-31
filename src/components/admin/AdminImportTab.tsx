@@ -139,7 +139,8 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
   // Editable preview fields
   const [editTitle, setEditTitle] = useState('');
   const [editDescription, setEditDescription] = useState('');
-  const [editCategory, setEditCategory] = useState('');
+  const [editCategories, setEditCategories] = useState<string[]>([]);
+  const [newCategoryInput, setNewCategoryInput] = useState('');
   const [editPublishedAt, setEditPublishedAt] = useState('');
   const [editPeople, setEditPeople] = useState<string[]>([]);
   const [newPersonInput, setNewPersonInput] = useState('');
@@ -253,9 +254,16 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       setPreview(p);
       setEditTitle(p.title);
       setEditDescription(p.description);
-      setEditCategory(
-        defaultCategory !== '__auto__' ? defaultCategory : p.suggestedCategory || 'عام'
-      );
+      const initialCats =
+        defaultCategory !== '__auto__'
+          ? [defaultCategory]
+          : p.suggestedCategories && p.suggestedCategories.length > 0
+            ? p.suggestedCategories
+            : p.categories.length > 0
+              ? p.categories
+              : [p.suggestedCategory || 'عام'];
+      setEditCategories(initialCats);
+      setNewCategoryInput('');
       setEditPublishedAt(
         useOriginalDate && p.publishedAt
           ? p.publishedAt
@@ -294,6 +302,23 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     } finally {
       setFetchingPreview(false);
     }
+  };
+
+  const handleAddCategories = (rawValue?: string) => {
+    const src = rawValue ?? newCategoryInput;
+    const parts = src
+      .split(/[,،]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (parts.length === 0) return;
+    const next = [...editCategories];
+    for (const c of parts) {
+      if (!next.some((existing) => normalizeArabicText(existing) === normalizeArabicText(c))) {
+        next.push(c);
+      }
+    }
+    setEditCategories(next);
+    if (rawValue === undefined) setNewCategoryInput('');
   };
 
   const handleAddPeople = (rawValue?: string) => {
@@ -382,7 +407,8 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
         description: editDescription.trim(),
         publishedAt: editPublishedAt.trim() || undefined,
         useOriginalDate,
-        category: editCategory.trim() || 'عام',
+        category: editCategories[0] || 'عام',
+        categories: editCategories.length > 0 ? editCategories : ['عام'],
         people: editPeople,
         tags: editTags,
         coverImageUrl: editCoverUrl || editImages[0]?.url,
@@ -594,6 +620,15 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       const initialTags: string[] = [...sharedTags];
       for (const t of p.tags) pushUnique(initialTags, t);
 
+      const initialCats =
+        defaultCategory !== '__auto__'
+          ? [defaultCategory]
+          : p.suggestedCategories && p.suggestedCategories.length > 0
+            ? p.suggestedCategories
+            : p.categories.length > 0
+              ? p.categories
+              : [p.suggestedCategory || 'عام'];
+
       return {
         id,
         url: p.sourceUrl || url,
@@ -603,7 +638,7 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
         preview: p,
         title: p.title,
         description: p.description,
-        category: defaultCategory !== '__auto__' ? defaultCategory : p.suggestedCategory || 'عام',
+        categories: initialCats,
         publishedAt:
           useOriginalDate && p.publishedAt
             ? p.publishedAt
@@ -643,7 +678,7 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
       expanded: false,
       title: '',
       description: '',
-      category: '',
+      categories: [],
       publishedAt: '',
       people: [],
       tags: [],
@@ -793,7 +828,8 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
     description: it.description.trim(),
     publishedAt: it.publishedAt.trim() || undefined,
     useOriginalDate,
-    category: it.category.trim() || 'عام',
+    category: it.categories[0] || 'عام',
+    categories: it.categories.length > 0 ? it.categories : ['عام'],
     people: it.people,
     tags: it.tags,
     coverImageUrl: it.coverUrl || it.images[0]?.url,
@@ -1314,59 +1350,110 @@ export const AdminImportTab: React.FC<AdminImportTabProps> = ({
                     </div>
 
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      <div>
-                        <label htmlFor="prev-alb-cat" className="mb-1 block text-xs font-bold">
-                          التصنيف (entry-category)
+                      <div className="space-y-1.5">
+                        <label htmlFor="prev-alb-cat" className="block text-xs font-bold">
+                          التصنيفات (entry-category — يدعم عدة تصنيفات)
                         </label>
-                        <input
-                          id="prev-alb-cat"
-                          type="text"
-                          list="img-import-categories-list"
-                          value={editCategory}
-                          onChange={(e) => setEditCategory(e.target.value)}
-                          placeholder="اختر أو اكتب تصنيفاً..."
-                          className="h-10 w-full rounded-xl border px-3 text-sm outline-none focus:border-[var(--accent)]"
-                          style={{
-                            backgroundColor: 'var(--bg-surface)',
-                            borderColor: 'var(--border-subtle)',
-                          }}
-                        />
-                        <datalist id="img-import-categories-list">
-                          {Array.from(
-                            new Set([
-                              ...preview.categories,
-                              ...categories.map((c) => c.name),
-                            ])
-                          ).map((name) => (
-                            <option key={name} value={name} />
+                        <div className="flex flex-wrap gap-1.5">
+                          {editCategories.map((c) => (
+                            <span
+                              key={c}
+                              className="inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-xs font-bold"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                borderColor: 'var(--accent)',
+                                color: 'var(--accent-text)',
+                              }}
+                            >
+                              <span>{c}</span>
+                              <button
+                                type="button"
+                                aria-label={`إزالة ${c}`}
+                                onClick={() =>
+                                  setEditCategories(editCategories.filter((x) => x !== c))
+                                }
+                                className="cursor-pointer"
+                              >
+                                <X size={11} weight="bold" />
+                              </button>
+                            </span>
                           ))}
-                        </datalist>
-                        {preview.categories.length > 0 && (
-                          <div className="mt-1.5 flex flex-wrap gap-1">
-                            {preview.categories.map((c) => (
+                          {editCategories.length === 0 && (
+                            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                              أضف تصنيفاً واحداً أو أكثر
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex gap-1.5">
+                          <input
+                            id="prev-alb-cat"
+                            type="text"
+                            list="img-import-categories-list"
+                            value={newCategoryInput}
+                            onChange={(e) => setNewCategoryInput(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAddCategories();
+                              }
+                            }}
+                            placeholder="أضف تصنيفاً أو عدة تصنيفات مفصولة بفاصلة..."
+                            className="h-9 flex-1 rounded-xl border px-3 text-xs outline-none focus:border-[var(--accent)]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-subtle)',
+                            }}
+                          />
+                          <datalist id="img-import-categories-list">
+                            {Array.from(
+                              new Set([
+                                ...preview.categories,
+                                ...categories.map((c) => c.name),
+                              ])
+                            ).map((name) => (
+                              <option key={name} value={name} />
+                            ))}
+                          </datalist>
+                          <button
+                            type="button"
+                            onClick={() => handleAddCategories()}
+                            className="inline-flex h-9 cursor-pointer items-center gap-1 rounded-xl border px-2.5 text-xs font-bold hover:border-[var(--accent)]"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-subtle)',
+                            }}
+                          >
+                            <Plus size={12} weight="bold" />
+                            <span>إضافة</span>
+                          </button>
+                        </div>
+                        <div className="flex flex-wrap gap-1">
+                          {Array.from(
+                            new Set([...preview.categories, ...categories.map((c) => c.name)])
+                          )
+                            .filter(
+                              (c) =>
+                                !editCategories.some(
+                                  (sel) => normalizeArabicText(sel) === normalizeArabicText(c)
+                                )
+                            )
+                            .slice(0, 8)
+                            .map((c) => (
                               <button
                                 key={c}
                                 type="button"
-                                onClick={() => setEditCategory(c)}
-                                className="cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-bold transition-colors"
+                                onClick={() => handleAddCategories(c)}
+                                className="cursor-pointer rounded-full border px-2 py-0.5 text-[11px] font-semibold transition-colors hover:border-[var(--accent)]"
                                 style={{
-                                  backgroundColor:
-                                    editCategory === c
-                                      ? 'var(--accent-soft)'
-                                      : 'var(--bg-surface)',
-                                  borderColor:
-                                    editCategory === c ? 'var(--accent)' : 'var(--border-subtle)',
-                                  color:
-                                    editCategory === c
-                                      ? 'var(--accent-text)'
-                                      : 'var(--text-secondary)',
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-secondary)',
                                 }}
                               >
-                                {c}
+                                + {c}
                               </button>
                             ))}
-                          </div>
-                        )}
+                        </div>
                       </div>
 
                       <div>
