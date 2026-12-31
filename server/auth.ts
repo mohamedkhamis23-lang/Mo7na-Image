@@ -80,7 +80,7 @@ export function initAdminDefaults(): void {
     siteDescription:
       'منصة عربية متخصصة في تصفح ألبومات الصور عالية الدقة، مع بحث فوري بالوسوم والتصنيفات وعارض ملء الشاشة سريع الاستجابة.',
     siteUrl: (process.env.PUBLIC_SITE_URL || 'https://mo7na.com/image').trim(),
-    googleAnalyticsId: (process.env.GOOGLE_ANALYTICS_ID || '').trim(),
+    googleAnalyticsId: (process.env.GOOGLE_ANALYTICS_ID || 'G-XX9GDE0MBZ').trim(),
     googleSiteVerification: (
       process.env.GOOGLE_SITE_VERIFICATION || '77XWwglg4QAIaDxDASHdK7KJMZOoZZDb-xv4UbAKnlc'
     ).trim(),
@@ -98,6 +98,13 @@ export function initAdminDefaults(): void {
   );
   for (const [k, v] of Object.entries(defaults)) {
     insertSetting.run(k, v);
+  }
+
+  // Backfill GA4 Measurement ID if currently empty in an existing database
+  if (defaults.googleAnalyticsId) {
+    db.prepare(
+      "UPDATE site_settings SET value = ? WHERE key = 'googleAnalyticsId' AND TRIM(value) = ''"
+    ).run(defaults.googleAnalyticsId);
   }
 }
 
