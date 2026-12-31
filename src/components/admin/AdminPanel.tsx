@@ -46,7 +46,7 @@ import {
 } from '../../services/adminApi';
 import { GalleryAlbum, PersonSummary } from '../../types';
 import { formatCompactNumber } from '../../utils/format';
-import { resolveAssetUrl } from '../../utils/paths';
+import { albumHref, resolveAssetUrl } from '../../utils/paths';
 import { AlbumEditorModal } from './AlbumEditorModal';
 import { AdminImportTab } from './AdminImportTab';
 import { fetchAlbumBySlug } from '../../services/api';
@@ -884,7 +884,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
-                      <div className="flex min-w-0 items-center gap-3">
+                      <a
+                        href={albumHref(alb.slug)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="flex min-w-0 items-center gap-3 hover:text-[var(--accent-text)]"
+                      >
                         <img
                           src={resolveAssetUrl(alb.coverImage)}
                           alt=""
@@ -896,7 +901,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             {alb.category} • {alb.photoCount} صورة
                           </p>
                         </div>
-                      </div>
+                      </a>
                       <div className="shrink-0 text-left text-xs font-bold">
                         <p className="tabular-nums-ar">{formatCompactNumber(alb.views)} مشاهدة</p>
                         <p className="tabular-nums-ar" style={{ color: 'var(--rating-high)' }}>
@@ -1177,16 +1182,17 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                       </td>
                       <td className="px-4 py-3">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => onOpenAlbumView(album)}
+                          <a
+                            href={albumHref(album.slug)}
+                            target="_blank"
+                            rel="noopener noreferrer"
                             className="flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border transition-colors hover:border-[var(--accent)]"
                             style={{ borderColor: 'var(--border-subtle)' }}
-                            title="معاينة الألبوم"
-                            aria-label="معاينة الألبوم"
+                            title="معاينة الألبوم في تبويب جديد"
+                            aria-label="معاينة الألبوم في تبويب جديد"
                           >
                             <ArrowSquareOut size={15} weight="bold" />
-                          </button>
+                          </a>
                           <button
                             type="button"
                             onClick={async () => {
@@ -1871,18 +1877,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         <AdminImportTab
           categories={categories}
           availablePeople={people}
-          onOpenAlbumBySlug={async (slug) => {
-            const local = albums.find((a) => a.slug === slug);
-            if (local) {
-              onOpenAlbumView(local);
-              return;
-            }
-            try {
-              const res = await fetchAlbumBySlug(slug);
-              if (res.album) onOpenAlbumView(res.album);
-            } catch {
-              onNotify('تعذّر فتح الألبوم المطلوب');
-            }
+          onOpenAlbumBySlug={(slug) => {
+            window.open(albumHref(slug), '_blank', 'noopener,noreferrer');
           }}
           onDataChanged={async () => {
             await loadDashboard();
