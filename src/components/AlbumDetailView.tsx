@@ -2,12 +2,14 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   ArrowLeft,
+  ArrowSquareOut,
   Heart,
   ThumbsUp,
   Eye,
   ShareNetwork,
   Play,
   Images,
+  LinkSimple,
   DownloadSimple,
   CalendarBlank,
   Tag,
@@ -564,6 +566,47 @@ export const AlbumDetailView: React.FC<AlbumDetailViewProps> = ({
                     #{tag}
                   </a>
                 ))}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Admin-only Original Album Source Reference */}
+        {isAdminLoggedIn && (album.sourceUrl || album.sourceWebsite) && (
+          <div className="mt-4 space-y-1.5 rounded-xl border border-sky-500/25 bg-sky-500/5 p-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 font-bold text-sky-600 dark:text-sky-400">
+                <LinkSimple size={14} weight="bold" aria-hidden="true" />
+                <span>مرجع المصدر الأصلي (للمدير فقط)</span>
+              </span>
+              {album.sourceWebsite && (
+                <span
+                  className="rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {album.sourceWebsite}
+                </span>
+              )}
+            </div>
+            {album.sourceUrl && (
+              <div
+                className="flex items-center gap-1.5 text-[11px]"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <span className="shrink-0 font-semibold">الصفحة الأصلية:</span>
+                <a
+                  href={album.sourceUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  dir="ltr"
+                  className="inline-flex items-center gap-1 truncate font-medium text-sky-600 hover:underline dark:text-sky-400"
+                >
+                  <span className="truncate">{album.sourceUrl}</span>
+                  <ArrowSquareOut size={12} className="shrink-0" />
+                </a>
               </div>
             )}
           </div>

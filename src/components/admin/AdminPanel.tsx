@@ -14,6 +14,7 @@ import {
   Heart,
   Image as ImageIcon,
   Images,
+  LinkSimple,
   LockKey,
   MagnifyingGlass,
   PencilSimple,
@@ -1086,6 +1087,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                             <p className="truncate text-xs" style={{ color: 'var(--text-muted)' }}>
                               {album.publishedAt}
                             </p>
+                            {(album.sourceUrl || album.sourceWebsite) && (
+                              <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px]">
+                                {album.sourceUrl ? (
+                                  <a
+                                    href={album.sourceUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    dir="ltr"
+                                    title={album.sourceUrl}
+                                    className="inline-flex max-w-[220px] items-center gap-1 truncate font-semibold text-sky-600 hover:underline dark:text-sky-400"
+                                  >
+                                    <LinkSimple size={12} weight="bold" className="shrink-0" />
+                                    <span className="truncate">
+                                      {album.sourceWebsite || album.sourceUrl}
+                                    </span>
+                                    <ArrowSquareOut size={11} className="shrink-0" />
+                                  </a>
+                                ) : album.sourceWebsite ? (
+                                  <span style={{ color: 'var(--text-muted)' }}>
+                                    {album.sourceWebsite}
+                                  </span>
+                                ) : null}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>
@@ -1112,15 +1137,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                         )}
                       </td>
                       <td className="px-3 py-3">
-                        <span
-                          className="rounded-lg px-2.5 py-1 text-xs font-semibold"
-                          style={{
-                            backgroundColor: 'var(--bg-surface-muted)',
-                            color: 'var(--text-secondary)',
-                          }}
-                        >
-                          {album.category}
-                        </span>
+                        <div className="flex max-w-[200px] flex-wrap gap-1">
+                          {(album.categories && album.categories.length > 0
+                            ? album.categories
+                            : [album.category]
+                          ).map((cat) => (
+                            <span
+                              key={cat}
+                              className="rounded-lg px-2 py-0.5 text-xs font-semibold"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-muted)',
+                                color: 'var(--text-secondary)',
+                              }}
+                            >
+                              {cat}
+                            </span>
+                          ))}
+                        </div>
                       </td>
                       <td className="tabular-nums-ar px-3 py-3 font-semibold">
                         {album.photoCount ?? album.photos.length}

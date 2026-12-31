@@ -357,6 +357,9 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
     featured: typeof req.body?.featured === 'boolean' ? req.body.featured : undefined,
     rating: req.body?.rating !== undefined ? Number(req.body.rating) : undefined,
     coverImage: req.body?.coverImage,
+    sourceWebsite:
+      typeof req.body?.sourceWebsite === 'string' ? req.body.sourceWebsite : undefined,
+    sourceUrl: typeof req.body?.sourceUrl === 'string' ? req.body.sourceUrl : undefined,
     tags,
     photoCaptions,
   });

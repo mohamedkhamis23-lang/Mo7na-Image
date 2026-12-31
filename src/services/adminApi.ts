@@ -328,6 +328,8 @@ export const adminApi = {
       featured?: boolean;
       rating?: number;
       coverImage?: string;
+      sourceWebsite?: string;
+      sourceUrl?: string;
       tags?: string[] | string;
       photoCaptions?: Record<string, string>;
     }

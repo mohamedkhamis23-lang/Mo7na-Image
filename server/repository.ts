@@ -1070,6 +1070,8 @@ export interface UpdateAlbumInput {
   featured?: boolean;
   rating?: number;
   coverImage?: string;
+  sourceWebsite?: string | null;
+  sourceUrl?: string | null;
   photoCaptions?: Record<string, string>;
 }
 
@@ -1106,14 +1108,38 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
     typeof input.coverImage === 'string' && input.coverImage.trim()
       ? input.coverImage.trim()
       : existing.cover_image;
+  const sourceWebsite =
+    input.sourceWebsite !== undefined
+      ? typeof input.sourceWebsite === 'string' && input.sourceWebsite.trim()
+        ? input.sourceWebsite.trim()
+        : null
+      : (existing.source_website ?? null);
+  const sourceUrl =
+    input.sourceUrl !== undefined
+      ? typeof input.sourceUrl === 'string' && input.sourceUrl.trim()
+        ? input.sourceUrl.trim()
+        : null
+      : (existing.source_url ?? null);
 
   db.exec('BEGIN');
   try {
     db.prepare(
       `UPDATE albums
-       SET title = ?, slug = ?, description = ?, category = ?, featured = ?, rating = ?, cover_image = ?
+       SET title = ?, slug = ?, description = ?, category = ?, featured = ?, rating = ?, cover_image = ?,
+           source_website = ?, source_url = ?
        WHERE id = ?`
-    ).run(title, nextSlug, description, category, featured, rating, coverImage, id);
+    ).run(
+      title,
+      nextSlug,
+      description,
+      category,
+      featured,
+      rating,
+      coverImage,
+      sourceWebsite,
+      sourceUrl,
+      id
+    );
 
     if (nextSlug !== existing.slug) {
       recordAlbumSlugRedirect(existing.slug, id, nextSlug);
