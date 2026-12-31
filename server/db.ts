@@ -246,6 +246,15 @@ export function initDatabase(): void {
       UPDATE albums SET photo_count = MAX(0, photo_count - 1) WHERE id = OLD.album_id;
     END;
 
+    CREATE TABLE IF NOT EXISTS album_slug_redirects (
+      old_slug TEXT PRIMARY KEY,
+      album_id TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      FOREIGN KEY (album_id) REFERENCES albums(id) ON DELETE CASCADE
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_album_slug_redirects_album ON album_slug_redirects(album_id);
+
     CREATE VIRTUAL TABLE IF NOT EXISTS albums_fts USING fts5(
       album_id UNINDEXED,
       title,
@@ -295,6 +304,97 @@ export function initDatabase(): void {
   const ftsTotal = (db.prepare('SELECT COUNT(*) as c FROM albums_fts').get() as { c: number }).c;
   if (albumTotal !== ftsTotal) {
     rebuildAllAlbumFts();
+  }
+
+  // Upgrade any legacy auto-generated slugs (album-<timestamp>-<hex>) to clean Arabic SEO slugs
+  // and record 301 redirects so zero existing links or indexed URLs break.
+  migrateLegacyAlbumSlugs();
+}
+
+const ARABIC_INDIC_DIGITS: Record<string, string> = {
+  '٠': '0',
+  '١': '1',
+  '٢': '2',
+  '٣': '3',
+  '٤': '4',
+  '٥': '5',
+  '٦': '6',
+  '٧': '7',
+  '٨': '8',
+  '٩': '9',
+};
+
+export function slugifyArabicSlug(raw: string): string {
+  const cleaned = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[٠-٩]/g, (d) => ARABIC_INDIC_DIGITS[d] || d)
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[^\u0621-\u064Aa-z0-9\s-]/g, ' ')
+    .replace(/\s+/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
+  if (!cleaned) return '';
+  if (cleaned.length <= 80) return cleaned;
+  const sliced = cleaned.slice(0, 80);
+  const lastDash = sliced.lastIndexOf('-');
+  return (lastDash > 30 ? sliced.slice(0, lastDash) : sliced).replace(/-+$/g, '');
+}
+
+export function generateUniqueAlbumSlug(titleOrSlug: string, excludeAlbumId?: string): string {
+  const base = slugifyArabicSlug(titleOrSlug) || `album-${Date.now()}`;
+  const findStmt = db.prepare('SELECT id FROM albums WHERE slug = ?');
+
+  let candidate = base;
+  let suffix = 2;
+  while (true) {
+    const existing = findStmt.get(candidate) as unknown as { id: string } | undefined;
+    if (!existing || (excludeAlbumId && existing.id === excludeAlbumId)) {
+      return candidate;
+    }
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+}
+
+export function recordAlbumSlugRedirect(oldSlug: string, albumId: string, newSlug: string): void {
+  const cleanOld = (oldSlug || '').trim();
+  const cleanNew = (newSlug || '').trim();
+  if (!cleanOld || cleanOld === cleanNew) return;
+  db.prepare(
+    `INSERT INTO album_slug_redirects (old_slug, album_id)
+     VALUES (?, ?)
+     ON CONFLICT(old_slug) DO UPDATE SET album_id = excluded.album_id`
+  ).run(cleanOld, albumId);
+  // Ensure the new active slug isn't itself shadowed by an old redirect row
+  db.prepare('DELETE FROM album_slug_redirects WHERE old_slug = ?').run(cleanNew);
+}
+
+function migrateLegacyAlbumSlugs(): void {
+  const legacyRows = db
+    .prepare("SELECT id, slug, title FROM albums WHERE slug LIKE 'album-%'")
+    .all() as unknown as { id: string; slug: string; title: string }[];
+
+  const toMigrate = legacyRows.filter((r) => /^album-\d+-[a-f0-9]+$/i.test(r.slug));
+  if (toMigrate.length === 0) return;
+
+  const updateSlugStmt = db.prepare('UPDATE albums SET slug = ? WHERE id = ?');
+
+  db.exec('BEGIN');
+  try {
+    for (const row of toMigrate) {
+      const seoBase = slugifyArabicSlug(row.title);
+      if (!seoBase) continue;
+      const nextSlug = generateUniqueAlbumSlug(seoBase, row.id);
+      if (nextSlug === row.slug) continue;
+      updateSlugStmt.run(nextSlug, row.id);
+      recordAlbumSlugRedirect(row.slug, row.id, nextSlug);
+    }
+    db.exec('COMMIT');
+  } catch (err) {
+    db.exec('ROLLBACK');
+    console.error('[marid-db] Legacy slug migration failed:', err);
   }
 }
 

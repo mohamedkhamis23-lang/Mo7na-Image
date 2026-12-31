@@ -314,7 +314,12 @@ adminRouter.post('/albums', upload.array('photos', 50), (req: AuthedRequest, res
 
   invalidateMediaCache();
   logAdminAction(req.adminUser!.username, 'إنشاء ألبوم', album.title, `${photos.length} صور`);
-  void submitIndexNowUrls(['/', `/album/${encodeURIComponent(album.slug)}`]);
+  void submitIndexNowUrls([
+    '/',
+    `/album/${encodeURIComponent(album.slug)}`,
+    `/category/${encodeURIComponent(album.category)}`,
+    ...album.people.map((p) => `/person/${encodeURIComponent(p)}`),
+  ]);
   res.status(201).json({ album });
 });
 
@@ -344,6 +349,7 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
 
   const updated = updateAlbum(String(req.params.id), {
     title: req.body?.title,
+    slug: req.body?.slug,
     description: req.body?.description,
     category: req.body?.category,
     categories,
@@ -361,7 +367,11 @@ adminRouter.put('/albums/:id', (req: AuthedRequest, res) => {
   }
 
   logAdminAction(req.adminUser!.username, 'تعديل ألبوم', updated.title);
-  void submitIndexNowUrls([`/album/${encodeURIComponent(updated.slug)}`]);
+  void submitIndexNowUrls([
+    `/album/${encodeURIComponent(updated.slug)}`,
+    `/category/${encodeURIComponent(updated.category)}`,
+    ...updated.people.map((p) => `/person/${encodeURIComponent(p)}`),
+  ]);
   res.json({ album: updated });
 });
 

@@ -460,7 +460,11 @@ function buildCoreRouter(): Router {
         return;
       }
       const rawHtml = fs.readFileSync(indexPath, 'utf8');
-      const { html: rendered, status } = renderSeoHtml(req, rawHtml);
+      const { html: rendered, status, redirectTo } = renderSeoHtml(req, rawHtml);
+      if (redirectTo) {
+        res.redirect(status === 301 ? 301 : 302, redirectTo);
+        return;
+      }
       res.setHeader('Cache-Control', 'no-cache');
       res.status(status).type('text/html; charset=utf-8').send(rendered);
     });

@@ -1,5 +1,12 @@
 import crypto from 'node:crypto';
-import { db, rebuildAllAlbumFts, removeAlbumFts, syncAlbumFts } from './db';
+import {
+  db,
+  generateUniqueAlbumSlug,
+  rebuildAllAlbumFts,
+  recordAlbumSlugRedirect,
+  removeAlbumFts,
+  syncAlbumFts,
+} from './db';
 import type {
   AlbumComment,
   AlbumReactions,
@@ -404,9 +411,20 @@ export function getAlbumBySlug(
   slug: string,
   incrementView = true
 ): { album: GalleryAlbum; related: GalleryAlbum[] } | null {
-  const row = db
+  let row = db
     .prepare('SELECT * FROM albums WHERE slug = ?')
     .get(slug) as unknown as AlbumRow | undefined;
+
+  // Transparently resolve legacy/old slugs via album_slug_redirects
+  if (!row) {
+    row = db
+      .prepare(
+        `SELECT a.* FROM album_slug_redirects r
+         INNER JOIN albums a ON a.id = r.album_id
+         WHERE r.old_slug = ?`
+      )
+      .get(slug) as unknown as AlbumRow | undefined;
+  }
 
   if (!row) return null;
 
@@ -497,7 +515,7 @@ export interface CreateAlbumInput {
 export function createAlbum(input: CreateAlbumInput): GalleryAlbum {
   const now = Date.now();
   const id = `alb-${now}-${Math.random().toString(36).slice(2, 6)}`;
-  const slug = `album-${now}-${crypto.randomBytes(2).toString('hex')}`;
+  const slug = generateUniqueAlbumSlug(input.title.trim());
   const publishedAt =
     input.publishedAt && /^\d{4}-\d{2}-\d{2}$/.test(input.publishedAt.trim())
       ? input.publishedAt.trim()
@@ -1043,6 +1061,7 @@ export function deleteTag(tag: string): number {
 
 export interface UpdateAlbumInput {
   title?: string;
+  slug?: string;
   description?: string;
   category?: string;
   categories?: string[];
@@ -1062,6 +1081,12 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
 
   const title =
     typeof input.title === 'string' && input.title.trim() ? input.title.trim() : existing.title;
+  const requestedSlug =
+    typeof input.slug === 'string' && input.slug.trim() ? input.slug.trim() : null;
+  const nextSlug =
+    requestedSlug && requestedSlug !== existing.slug
+      ? generateUniqueAlbumSlug(requestedSlug, id)
+      : existing.slug;
   const description =
     typeof input.description === 'string' ? input.description.trim() : existing.description;
   const hasCategoriesUpdate =
@@ -1086,9 +1111,13 @@ export function updateAlbum(id: string, input: UpdateAlbumInput): GalleryAlbum |
   try {
     db.prepare(
       `UPDATE albums
-       SET title = ?, description = ?, category = ?, featured = ?, rating = ?, cover_image = ?
+       SET title = ?, slug = ?, description = ?, category = ?, featured = ?, rating = ?, cover_image = ?
        WHERE id = ?`
-    ).run(title, description, category, featured, rating, coverImage, id);
+    ).run(title, nextSlug, description, category, featured, rating, coverImage, id);
+
+    if (nextSlug !== existing.slug) {
+      recordAlbumSlugRedirect(existing.slug, id, nextSlug);
+    }
 
     if (nextCategories) {
       syncAlbumCategories(id, nextCategories);

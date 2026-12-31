@@ -31,6 +31,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
 }) => {
   const [currentAlbum, setCurrentAlbum] = useState<GalleryAlbum>(album);
   const [title, setTitle] = useState(album.title);
+  const [slug, setSlug] = useState(album.slug);
   const [description, setDescription] = useState(album.description);
   const [selectedCategories, setSelectedCategories] = useState<string[]>(() =>
     album.categories && album.categories.length > 0
@@ -101,6 +102,7 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
       const finalCats = selectedCategories.length > 0 ? selectedCategories : ['عام'];
       const { album: updated } = await adminApi.updateAlbum(currentAlbum.id, {
         title: title.trim(),
+        slug: slug.trim() || undefined,
         description: description.trim(),
         category: finalCats[0],
         categories: finalCats,
@@ -244,6 +246,37 @@ export const AlbumEditorModal: React.FC<AlbumEditorModalProps> = ({
                   borderColor: 'var(--border-subtle)',
                 }}
               />
+            </div>
+
+            <div className="sm:col-span-2">
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <label htmlFor="ed-slug" className="text-xs font-bold">
+                  رابط الألبوم (SEO Slug)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setSlug(title.trim())}
+                  className="cursor-pointer text-[11px] font-bold hover:underline"
+                  style={{ color: 'var(--accent-text)' }}
+                >
+                  توليد من العنوان
+                </button>
+              </div>
+              <input
+                id="ed-slug"
+                type="text"
+                value={slug}
+                onChange={(e) => setSlug(e.target.value)}
+                placeholder="رابط-الألبوم-الصديق-لمحركات-البحث"
+                className="h-10 w-full rounded-xl border px-3.5 text-sm outline-none focus:border-[var(--accent)]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              />
+              <p className="mt-1 truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                تغيير الرابط يحفظ تلقائياً تحويلاً دائماً (301) من الرابط القديم حتى لا تتعطل أي روابط مؤرشفة.
+              </p>
             </div>
 
             <div className="sm:col-span-2 space-y-2">

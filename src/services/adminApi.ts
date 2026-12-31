@@ -320,6 +320,7 @@ export const adminApi = {
     id: string,
     payload: {
       title?: string;
+      slug?: string;
       description?: string;
       category?: string;
       categories?: string[] | string;

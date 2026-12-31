@@ -471,7 +471,7 @@ function buildAlbumItemListSchema(
 export function renderSeoHtml(
   req: Request,
   rawHtml: string
-): { html: string; status: number } {
+): { html: string; status: number; redirectTo?: string } {
   const settings = getSiteSettings();
   const baseUrl = getPublicBaseUrl(req);
   const reqPath = (req.path || '/').replace(/\/+$/, '') || '/';
@@ -556,6 +556,21 @@ export function renderSeoHtml(
       | undefined;
 
     if (!album) {
+      // Check 301 permanent redirect table for old/legacy album slugs
+      const redirected = db
+        .prepare(
+          `SELECT a.slug FROM album_slug_redirects r
+           INNER JOIN albums a ON a.id = r.album_id
+           WHERE r.old_slug = ?`
+        )
+        .get(slug) as unknown as { slug: string } | undefined;
+      if (redirected?.slug) {
+        return {
+          html: '',
+          status: 301,
+          redirectTo: `${BASE_PATH}/album/${encodeURIComponent(redirected.slug)}`,
+        };
+      }
       status = 404;
       pageTitle = `الألبوم غير موجود — ${settings.siteName}`;
       canonicalUrl = `${baseUrl}/album/${encodeURIComponent(slug)}`;

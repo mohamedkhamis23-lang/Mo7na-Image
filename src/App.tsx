@@ -586,6 +586,10 @@ export default function App() {
           setActiveAlbumDetail(res.album);
           setActiveAlbumRelated(res.related || []);
           setAlbums((prev) => prev.map((a) => (a.id === res.album.id ? res.album : a)));
+          if (res.album.slug && res.album.slug !== selectedAlbumSlug) {
+            setSelectedAlbumSlug(res.album.slug);
+            window.history.replaceState(null, '', albumHref(res.album.slug));
+          }
           if (res.reactions) {
             setAlbumReactionsMap((prev) => ({ ...prev, [res.album.id]: res.reactions! }));
           }
